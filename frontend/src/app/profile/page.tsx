@@ -227,7 +227,7 @@ function ProfileContent() {
                   rowGap: '20px'
                 }}>
                   {libraryNovels.map((novel: any) => (
-                    <Link key={novel._id} href={`/novel/${novel._id}`} style={{ textDecoration: 'none', display: 'flex', flexDirection: 'column' }}>
+                    <Link key={novel._id} href={`/novel/${novel.slug || novel._id}`} style={{ textDecoration: 'none', display: 'flex', flexDirection: 'column' }}>
                       <div style={{ 
                         background: 'var(--bg-card)', 
                         border: '1px solid var(--border)', 

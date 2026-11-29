@@ -146,7 +146,7 @@ export default async function Home() {
       "@type": "ListItem",
       "position": idx + 1,
       "name": n.title,
-      "url": `https://www.segyenovels.space/novel/${n._id}`,
+      "url": `https://www.segyenovels.space/novel/${n.slug || n._id}`,
       "image": n.cover_image
     }))
   };
