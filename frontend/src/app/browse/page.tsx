@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import axios from 'axios';
 import { formatTimeAgo } from '@/utils/timeAgo';
+import TimeAgo from '@/components/TimeAgo';
 
 interface Novel {
   _id: string;
@@ -397,7 +398,7 @@ export default function BrowsePage() {
                           {authorName}
                         </span>
                         <span style={{ color: 'var(--text-muted)', fontSize: '11px', fontWeight: '500' }}>
-                          {novel.total_chapters || 0} chapters · {formatTimeAgo(displayDate)}
+                          {novel.total_chapters || 0} chapters · <TimeAgo date={displayDate} />
                         </span>
                       </div>
                     </div>

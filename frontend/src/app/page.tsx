@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { fetchAllNovels, NovelItem } from '@/utils/ssrApi';
 import { formatTimeAgo } from '@/utils/timeAgo';
 import HeroCarousel from '@/components/HeroCarousel';
+import TimeAgo from '@/components/TimeAgo';
 
 export const metadata: Metadata = {
   title: "SegyeNovels — Read Web Novels Online | Free Daily Updates",
@@ -119,7 +120,7 @@ const NovelCard = ({ novel, badge }: { novel: NovelItem; badge?: string }) => {
               {authorName}
             </span>
             <span style={{ color: 'var(--text-muted)', fontSize: '11px', fontWeight: '500' }}>
-              {novel.total_chapters || 0} chapters · {formatTimeAgo(displayDate)}
+              {novel.total_chapters || 0} chapters · <TimeAgo date={displayDate} />
             </span>
           </div>
         </div>
