@@ -3,6 +3,7 @@ import { permanentRedirect } from 'next/navigation';
 import Link from 'next/link';
 import { fetchNovelById, fetchNovelChapters, fetchAllNovels } from '@/utils/ssrApi';
 import NovelInteractiveClient from '@/components/NovelInteractiveClient';
+import SynopsisToggle from '@/components/SynopsisToggle';
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -314,23 +315,12 @@ export default async function NovelDetailPage({ params }: PageProps) {
         {/* Divider */}
         <div style={{ width: '100%', height: '1px', background: 'var(--border)', marginBottom: '32px' }} />
 
-        {/* Full Synopsis Section (Crawlable by Googlebot) */}
+        {/* Full Synopsis Section */}
         <section aria-labelledby="synopsis-heading" style={{ width: '100%', textAlign: 'left', marginBottom: '36px' }}>
           <h2 id="synopsis-heading" style={{ fontSize: '20px', fontWeight: '700', marginBottom: '14px', color: 'var(--text-primary)' }}>
             Synopsis
           </h2>
-          <div style={{ 
-            color: 'var(--text-secondary)', 
-            lineHeight: '1.85', 
-            fontSize: '15px', 
-            whiteSpace: 'pre-wrap',
-            background: 'var(--bg-card)',
-            padding: '20px',
-            borderRadius: '14px',
-            border: '1px solid var(--border)'
-          }}>
-            {novel.description || 'No detailed synopsis available yet for this web novel.'}
-          </div>
+          <SynopsisToggle text={novel.description || 'No detailed synopsis available yet for this web novel.'} />
         </section>
 
         {/* Interactive Chapters Client with Search, Range Tabs, Library & Unlock-All */}
