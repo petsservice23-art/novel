@@ -30,7 +30,7 @@ export const metadata: Metadata = {
     default: "SegyeNovels — Read Web Novels Online",
     template: "%s | SegyeNovels",
   },
-  description: "Discover and read thousands of web novels online across fantasy, romance, action, sci-fi, and reincarnation. Free chapters updated daily with a clean, aesthetic reading experience."
+  description: "Discover and read thousands of web novels online across fantasy, romance, action, sci-fi, and reincarnation. Free chapters updated daily with a clean, aesthetic reading experience.",
   authors: [{ name: "SegyeNovels Team" }],
   creator: "SegyeNovels",
   publisher: "SegyeNovels",
