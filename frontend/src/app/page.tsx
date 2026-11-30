@@ -132,7 +132,8 @@ export default async function Home() {
   const novels = await fetchAllNovels();
 
   // Data slices for sections
-  const newArrivals = novels.slice(0, 14);
+  const sortedByCreated = [...novels].sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+  const newArrivals = sortedByCreated.slice(0, 14);
   const recentlyUpdated = [...novels].sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime()).slice(0, 14);
   const topRanked = [...novels].sort((a, b) => (b.views || 0) - (a.views || 0)).slice(0, 14);
 

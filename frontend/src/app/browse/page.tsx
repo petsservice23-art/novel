@@ -79,6 +79,7 @@ export default function BrowsePage() {
   // Apply Sorting
   filtered = filtered.sort((a, b) => {
     if (sortBy === 'Recently Updated') return new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime();
+    if (sortBy === 'Newest') return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
     if (sortBy === 'Popular') return (b.total_chapters || 0) - (a.total_chapters || 0);
     if (sortBy === 'A-Z') return a.title.localeCompare(b.title);
     if (sortBy === 'Z-A') return b.title.localeCompare(a.title);
@@ -212,6 +213,7 @@ export default function BrowsePage() {
                 }}
               >
                 <option value="Recently Updated">Sort by: Recently Updated</option>
+                <option value="Newest">Sort by: Newest</option>
                 <option value="Popular">Sort by: Popular</option>
                 <option value="A-Z">Sort by: Title A–Z</option>
                 <option value="Chapters">Sort by: Most Chapters</option>
