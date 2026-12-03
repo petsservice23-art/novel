@@ -5,6 +5,7 @@ const Chapter = require('../models/Chapter');
 const Novel = require('../models/Novel');
 const adminController = require('../controllers/adminController');
 const { uploadChapterContent, deleteR2Object } = require('../utils/r2Service');
+const { resequenceNovelChapters } = require('../utils/chapterSequence');
 const router = express.Router();
 
 const upload = multer({
@@ -41,10 +42,14 @@ router.put('/chapter/:id', async (req, res) => {
     if (title !== undefined) chapter.title = title;
     if (chapter_number !== undefined) chapter.chapter_number = chapter_number;
     if (content !== undefined) {
+      const oldR2Key = chapter.r2_key;
       try {
         const r2_key = await uploadChapterContent(chapter.novel_id, chapter.chapter_number, content);
         chapter.r2_key = r2_key;
         chapter.content = null; // Stored in R2!
+        if (oldR2Key && oldR2Key !== r2_key) {
+          deleteR2Object(oldR2Key).catch(() => {});
+        }
       } catch (e) {
         console.error('R2 upload failed during chapter edit:', e.message);
         chapter.content = content;
@@ -65,41 +70,54 @@ router.put('/chapter/:id', async (req, res) => {
   }
 });
 
-// Route 1.1: Delete an Individual Chapter
+// Route 1.1: Delete an Individual Chapter and resequence subsequent chapters
 router.delete('/chapter/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const chapter = await Chapter.findById(id);
-    if (!chapter) {
-      return res.status(404).json({ message: 'Chapter not found' });
-    }
+    let novelId;
+    let chapNum;
 
-    const novelId = chapter.novel_id;
-    const chapNum = chapter.chapter_number;
-
-    // Delete from R2 storage if key exists
-    if (chapter.r2_key) {
-      try {
-        await deleteR2Object(chapter.r2_key);
-      } catch (r2Err) {
-        console.error(`Failed to delete chapter ${chapNum} from R2:`, r2Err.message);
+    if (id.startsWith('dynamic_')) {
+      const parts = id.split('_');
+      novelId = parts[1];
+      chapNum = Number(parts[2]);
+      const existing = await Chapter.findOne({ novel_id: novelId, chapter_number: chapNum });
+      if (existing) {
+        if (existing.r2_key) {
+          await deleteR2Object(existing.r2_key).catch(() => {});
+        }
+        await Chapter.findByIdAndDelete(existing._id);
       }
+    } else {
+      const chapter = await Chapter.findById(id);
+      if (!chapter) {
+        return res.status(404).json({ message: 'Chapter not found' });
+      }
+
+      novelId = chapter.novel_id;
+      chapNum = chapter.chapter_number;
+
+      // Delete from R2 storage if key exists
+      if (chapter.r2_key) {
+        try {
+          await deleteR2Object(chapter.r2_key);
+        } catch (r2Err) {
+          console.error(`Failed to delete chapter ${chapNum} from R2:`, r2Err.message);
+        }
+      }
+
+      // Delete from MongoDB
+      await Chapter.findByIdAndDelete(id);
     }
 
-    // Delete from MongoDB
-    await Chapter.findByIdAndDelete(id);
-
-    // Update novel total_chapters count and updatedAt
-    const remainingCount = await Chapter.countDocuments({ novel_id: novelId });
-    await Novel.findByIdAndUpdate(novelId, {
-      total_chapters: remainingCount,
-      updatedAt: new Date()
-    });
+    // Resequence remaining chapters (1..N) so no gaps remain and sync total_chapters
+    const { remainingCount, resequencedCount } = await resequenceNovelChapters(novelId, { touchUpdatedAt: true });
 
     res.json({
-      message: `Chapter ${chapNum} deleted successfully`,
+      message: `Chapter ${chapNum} deleted${resequencedCount > 0 ? ` and ${resequencedCount} chapters resequenced` : ''}`,
       chapterId: id,
-      remainingCount
+      remainingCount,
+      resequencedCount
     });
   } catch (error) {
     console.error("Error deleting chapter:", error);

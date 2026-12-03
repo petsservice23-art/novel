@@ -42,42 +42,20 @@ const getChaptersByNovel = async (req, res) => {
 
     const chapters = await Chapter.find({ novel_id: novel._id })
       .select('-content')
-      .sort({ chapter_number: 1 });
+      .sort({ chapter_number: 1 })
+      .lean();
 
-    const existingNumbers = chapters.map(c => c.chapter_number);
-    const maxRealChapter = existingNumbers.length > 0 ? Math.max(...existingNumbers) : 0;
-    const effectiveTotal = Math.max(novel.total_chapters || 0, maxRealChapter);
-
-    // Auto-heal novel total_chapters if it was desynced
-    if (novel.total_chapters !== effectiveTotal && effectiveTotal > 0) {
-      novel.total_chapters = effectiveTotal;
-      novel.updatedAt = new Date();
-      await novel.save().catch(() => {});
+    // Auto-sync novel total_chapters with real chapter count without modifying updatedAt timeline
+    if (novel.total_chapters !== chapters.length) {
+      await Novel.updateOne(
+        { _id: novel._id },
+        { $set: { total_chapters: chapters.length } },
+        { timestamps: false }
+      ).catch(() => {});
     }
-
-    const fullList = [...chapters.map(ch => ch.toObject())];
-
-    for (let i = 1; i <= effectiveTotal; i++) {
-      if (!existingNumbers.includes(i)) {
-        const isLocked = i >= 201;
-        fullList.push({
-          _id: `dynamic_${novel._id}_${i}`,
-          novel_id: novel._id,
-          chapter_number: i,
-          title: `Chapter ${i}: The Journey Unfolds`,
-          is_locked: isLocked,
-          price: isLocked ? 10 : 0,
-          tier: isLocked ? 'coin' : 'free',
-          createdAt: novel.createdAt,
-          updatedAt: novel.updatedAt
-        });
-      }
-    }
-
-    fullList.sort((a, b) => a.chapter_number - b.chapter_number);
 
     // Annotate each chapter with its tier (free or paid) based on database tier and lock status
-    const annotated = fullList.map(ch => {
+    const annotated = chapters.map(ch => {
       const isPaid = ch.tier === 'coin' || ch.tier === 'paid' || ch.is_locked === true;
       const tier = isPaid ? 'coin' : 'free';
       return {
@@ -115,38 +93,10 @@ const checkUserAccess = async (user, chapter, tier) => {
 const getChapterById = async (req, res) => {
   try {
     let chapterId = req.params.id;
-    let chapter;
-
     if (chapterId.startsWith('dynamic_')) {
-      const parts = chapterId.split('_');
-      const novelId = parts[1];
-      const chapterNum = Number(parts[2]);
-
-      const novel = await Novel.findById(novelId);
-      if (!novel) return res.status(404).json({ message: 'Novel not found' });
-
-      chapter = await Chapter.findOne({ novel_id: novelId, chapter_number: chapterNum });
-
-      if (!chapter) {
-        const isLocked = chapterNum > 3;
-        chapter = new Chapter({
-          novel_id: novelId,
-          chapter_number: chapterNum,
-          title: `Chapter ${chapterNum}: The Journey Unfolds`,
-          content: [
-            `As the sun rose high over the empire, the events of the previous days began to settle.`,
-            `This is Chapter ${chapterNum} of the grand epic "${novel.title}".`,
-            `With each page turned, the mystery deepens and the destiny of the characters unfolds further.`,
-            `“There is no turning back now,” a soft whisper echoed through the silent corridor. The truth was close, yet so far.`
-          ],
-          is_locked: isLocked,
-          price: isLocked ? 10 : 0
-        });
-        await chapter.save();
-      }
-    } else {
-      chapter = await Chapter.findById(chapterId);
+      return res.status(404).json({ message: 'Chapter not found' });
     }
+    const chapter = await Chapter.findById(chapterId);
 
     if (!chapter) return res.status(404).json({ message: 'Chapter not found' });
 
@@ -183,33 +133,14 @@ const getChapterByNumber = async (req, res) => {
     if (!novel) return res.status(404).json({ message: 'Novel not found' });
     const chapterNum = Number(req.params.chapterNumber);
 
-    let chapter = await Chapter.findOne({ novel_id: novel._id, chapter_number: chapterNum });
+    const chapter = await Chapter.findOne({ novel_id: novel._id, chapter_number: chapterNum });
 
     if (!chapter) {
-      if (chapterNum < 1 || chapterNum > (novel.total_chapters || 0)) {
-        return res.status(404).json({ message: 'Chapter not found' });
-      }
-
-      const isLocked = chapterNum > 3;
-      chapter = new Chapter({
-        novel_id: novel._id,
-        chapter_number: chapterNum,
-        title: `Chapter ${chapterNum}: The Journey Unfolds`,
-        content: [
-          `As the sun rose high over the empire, the events of the previous days began to settle.`,
-          `This is Chapter ${chapterNum} of the grand epic "${novel.title}".`,
-          `With each page turned, the mystery deepens and the destiny of the characters unfolds further.`,
-          `“There is no turning back now,” a soft whisper echoed through the silent corridor. The truth was close, yet so far.`
-        ],
-        is_locked: isLocked,
-        price: isLocked ? 10 : 0
-      });
-      await chapter.save();
-    } else if (chapterNum > (novel.total_chapters || 0)) {
-      // Auto-heal total_chapters if higher chapter exists
-      novel.total_chapters = chapterNum;
-      novel.updatedAt = new Date();
-      await novel.save().catch(() => {});
+      return res.status(404).json({ message: 'Chapter not found' });
+    }
+    if (chapterNum > (novel.total_chapters || 0)) {
+      const count = await Chapter.countDocuments({ novel_id: novel._id });
+      await Novel.updateOne({ _id: novel._id }, { $set: { total_chapters: count } }, { timestamps: false }).catch(() => {});
     }
 
     const isPaid = chapter.tier === 'coin' || chapter.tier === 'paid' || chapter.is_locked === true;
@@ -240,38 +171,10 @@ const getChapterByNumber = async (req, res) => {
 const unlockChapter = async (req, res) => {
   try {
     let chapterId = req.params.id;
-    let chapter;
-
     if (chapterId.startsWith('dynamic_')) {
-      const parts = chapterId.split('_');
-      const novelId = parts[1];
-      const chapterNum = Number(parts[2]);
-
-      const novel = await Novel.findById(novelId);
-      if (!novel) return res.status(404).json({ message: 'Novel not found' });
-
-      chapter = await Chapter.findOne({ novel_id: novelId, chapter_number: chapterNum });
-
-      if (!chapter) {
-        const isLocked = chapterNum > 3;
-        chapter = new Chapter({
-          novel_id: novelId,
-          chapter_number: chapterNum,
-          title: `Chapter ${chapterNum}: The Journey Unfolds`,
-          content: [
-            `As the sun rose high over the empire, the events of the previous days began to settle.`,
-            `This is Chapter ${chapterNum} of the grand epic "${novel.title}".`,
-            `With each page turned, the mystery deepens and the destiny of the characters unfolds further.`,
-            `“There is no turning back now,” a soft whisper echoed through the silent corridor. The truth was close, yet so far.`
-          ],
-          is_locked: isLocked,
-          price: isLocked ? 10 : 0
-        });
-        await chapter.save();
-      }
-    } else {
-      chapter = await Chapter.findById(chapterId);
+      return res.status(404).json({ message: 'Chapter not found' });
     }
+    const chapter = await Chapter.findById(chapterId);
 
     if (!chapter) return res.status(404).json({ message: 'Chapter not found' });
 

@@ -139,8 +139,13 @@ export default function ManageNovels() {
       const res = await axios.delete(`${API_URL}/admin/chapter/${chapterToDelete._id}`);
       toast.success(res.data.message || `Chapter ${chapterToDelete.chapter_number} deleted!`);
 
-      // Remove from chapter state
-      setChapters(prev => prev.filter(c => c._id !== chapterToDelete._id));
+      // Remove deleted chapter and resequence remaining chapters immediately in UI
+      setChapters(prev =>
+        prev
+          .filter(c => c._id !== chapterToDelete._id)
+          .sort((a, b) => a.chapter_number - b.chapter_number)
+          .map((c, idx) => ({ ...c, chapter_number: idx + 1 }))
+      );
 
       // Update novels total_chapters in state
       if (res.data.remainingCount !== undefined) {

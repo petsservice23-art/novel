@@ -21,7 +21,8 @@ const PUBLIC_URL = process.env.R2_PUBLIC_URL || 'https://pub-b1544d29b48d4b3cb7a
  * Uploads chapter content (string or array of paragraphs) to Cloudflare R2
  */
 const uploadChapterContent = async (novelId, chapterNumber, content) => {
-  const key = `novels/${novelId}/chapter_${chapterNumber}.json`;
+  const uniqueSuffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const key = `novels/${novelId}/chapter_${chapterNumber}_${uniqueSuffix}.json`;
   const bodyData = typeof content === 'string' ? content : JSON.stringify(content);
 
   const command = new PutObjectCommand({
