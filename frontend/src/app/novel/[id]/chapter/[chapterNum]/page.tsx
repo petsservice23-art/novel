@@ -1,5 +1,5 @@
 import { Metadata } from 'next';
-import { permanentRedirect } from 'next/navigation';
+import { permanentRedirect, notFound } from 'next/navigation';
 import { headers } from 'next/headers';
 import Link from 'next/link';
 import { fetchNovelById, fetchChapterByNum } from '@/utils/ssrApi';
@@ -18,28 +18,39 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     fetchChapterByNum(id, num)
   ]);
 
-  if (!novel) {
+  if (!novel || !chapter) {
     return {
-      title: 'Chapter Not Found | SegyeNovels',
+      title: 'Chapter Not Found',
       description: 'The requested novel chapter could not be found.',
       robots: { index: false, follow: false },
     };
   }
 
-  const chapterTitle = chapter?.title || `Chapter ${num}`;
+  const rawTitle = (chapter.title || '').trim();
+  const isGenericChapTitle = !rawTitle || rawTitle.toLowerCase() === `chapter ${num}` || rawTitle.toLowerCase() === `chapter${num}`;
+  const chapterLabel = isGenericChapTitle ? `Chapter ${num}` : `Chapter ${num}: ${rawTitle}`;
+
+  let excerpt = '';
+  if (!chapter.is_locked && chapter.content) {
+    const rawStr = Array.isArray(chapter.content) ? chapter.content.join(' ') : String(chapter.content);
+    excerpt = rawStr.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 110);
+  }
+
   const isHidden = novel.is_hidden || novel.status === 'hidden';
-  const titleStr = `${novel.title} - Chapter ${num}: ${chapterTitle} | Read Online SegyeNovels`;
-  const descStr = `Read ${novel.title} Chapter ${num} online for free. Continue following ${novel.title} (${novel.author || 'Korean Author'}) in English translation on SegyeNovels.`;
+  const baseTitle = `${novel.title} - ${chapterLabel} Read Online`;
+  const descStr = excerpt
+    ? `Read ${novel.title} Chapter ${num}: "${excerpt}..." Free English translation on SegyeNovels.`
+    : `Read ${novel.title} Chapter ${num} online. Follow ${novel.title} (${novel.author || 'Korean Author'}) in English translation on SegyeNovels.`;
   const canonicalSlug = novel.slug || id;
 
   return {
-    title: titleStr,
+    title: baseTitle,
     description: descStr,
     alternates: {
       canonical: `https://www.segyenovels.space/novel/${canonicalSlug}/chapter/${num}`,
     },
     openGraph: {
-      title: titleStr,
+      title: `${baseTitle} | SegyeNovels`,
       description: descStr,
       url: `https://www.segyenovels.space/novel/${canonicalSlug}/chapter/${num}`,
       type: 'article',
@@ -55,7 +66,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     },
     twitter: {
       card: 'summary_large_image',
-      title: titleStr,
+      title: `${baseTitle} | SegyeNovels`,
       description: descStr,
       images: [novel.cover_image || '/images/logo-wordmark.png'],
     },
@@ -77,15 +88,7 @@ export default async function ChapterReadingPage({ params }: PageProps) {
   ]);
 
   if (!novel || !chapter) {
-    return (
-      <div style={{ minHeight: '80vh', background: 'var(--bg-primary)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)', gap: '16px', padding: '40px 20px' }}>
-        <h1 style={{ fontSize: '26px', color: 'var(--text-primary)', fontWeight: '700' }}>Chapter Not Found</h1>
-        <p style={{ color: 'var(--text-secondary)' }}>We couldn&apos;t load Chapter {num} for this novel.</p>
-        <Link href={`/novel/${id}`} style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: '600' }}>
-          ← Back to Novel Index
-        </Link>
-      </div>
-    );
+    notFound();
   }
 
   // 301 Permanent Redirect: If visitor or Googlebot hits raw MongoDB ID, redirect to clean keyword slug!
@@ -152,7 +155,7 @@ export default async function ChapterReadingPage({ params }: PageProps) {
     "isPartOf": {
       "@type": "Book",
       "name": novel.title,
-      "url": `https://www.segyenovels.space/novel/${id}`
+      "url": `https://www.segyenovels.space/novel/${canonicalSlug}`
     },
     "wordCount": wordCount,
     "timeRequired": `PT${readTime}M`

@@ -10,25 +10,31 @@ function formatGenreName(slug: string): string {
   if (!slug) return 'Web';
   return decodeURIComponent(slug)
     .split('-')
-    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .map(word => word.replace(/(^|\()([a-z])/g, (_, prefix, ch) => prefix + ch.toUpperCase()))
     .join(' ');
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { genre } = await params;
   const cleanGenre = formatGenreName(genre);
+  const normalizedSlug = decodeURIComponent(genre).toLowerCase().replace(/[\s-]+/g, '');
+  const allNovels = await fetchAllNovels();
+  const matchingCount = allNovels.filter(n =>
+    n.genres?.some(g => g.toLowerCase().replace(/[\s-]+/g, '') === normalizedSlug)
+  ).length;
 
-  const titleStr = `Best ${cleanGenre} Web Novels - Read Online Free | SegyeNovels`;
-  const descStr = `Discover and read top translated ${cleanGenre} Korean web novels online for free on SegyeNovels. Follow daily chapter updates, ratings, and reader reviews.`;
+  const baseTitle = `Best ${cleanGenre} Web Novels - Read Online Free`;
+  const descStr = `Discover and read ${matchingCount > 0 ? matchingCount + ' ' : ''}translated ${cleanGenre} Korean web novels online for free on SegyeNovels. Follow daily chapter updates, ratings, and reader reviews.`;
 
   return {
-    title: titleStr,
+    title: baseTitle,
     description: descStr,
     alternates: {
       canonical: `https://www.segyenovels.space/genres/${encodeURIComponent(genre.toLowerCase())}`,
     },
+    robots: matchingCount === 0 ? { index: false, follow: true } : { index: true, follow: true },
     openGraph: {
-      title: titleStr,
+      title: `${baseTitle} | SegyeNovels`,
       description: descStr,
       url: `https://www.segyenovels.space/genres/${encodeURIComponent(genre.toLowerCase())}`,
       type: 'website',
@@ -44,7 +50,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     },
     twitter: {
       card: 'summary_large_image',
-      title: titleStr,
+      title: `${baseTitle} | SegyeNovels`,
       description: descStr,
       images: ['/images/logo-wordmark.png'],
     },

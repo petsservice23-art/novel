@@ -105,12 +105,12 @@ export default function RootLayout({
               "@graph": [
                 {
                   "@type": "Organization",
-                  "@id": "https://segyenovels.space/#organization",
+                  "@id": "https://www.segyenovels.space/#organization",
                   "name": "SegyeNovels",
-                  "url": "https://segyenovels.space",
+                  "url": "https://www.segyenovels.space",
                   "logo": {
                     "@type": "ImageObject",
-                    "url": "https://segyenovels.space/favicon-192x192.png",
+                    "url": "https://www.segyenovels.space/favicon-192x192.png",
                     "width": 192,
                     "height": 192
                   },
@@ -125,16 +125,16 @@ export default function RootLayout({
                 },
                 {
                   "@type": "WebSite",
-                  "@id": "https://segyenovels.space/#website",
-                  "url": "https://segyenovels.space",
+                  "@id": "https://www.segyenovels.space/#website",
+                  "url": "https://www.segyenovels.space",
                   "name": "SegyeNovels",
                   "description": "Discover and read thousands of web novels online across fantasy, romance, action, sci-fi, and more. Free chapters updated daily.",
                   "publisher": {
-                    "@id": "https://segyenovels.space/#organization"
+                    "@id": "https://www.segyenovels.space/#organization"
                   },
                   "potentialAction": {
                     "@type": "SearchAction",
-                    "target": "https://segyenovels.space/search?q={search_term_string}",
+                    "target": "https://www.segyenovels.space/search?q={search_term_string}",
                     "query-input": "required name=search_term_string"
                   }
                 }

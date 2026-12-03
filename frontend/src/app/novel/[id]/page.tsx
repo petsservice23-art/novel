@@ -1,5 +1,5 @@
 import { Metadata } from 'next';
-import { permanentRedirect } from 'next/navigation';
+import { permanentRedirect, notFound } from 'next/navigation';
 import Link from 'next/link';
 import { fetchNovelById, fetchNovelChapters, fetchAllNovels } from '@/utils/ssrApi';
 import NovelInteractiveClient from '@/components/NovelInteractiveClient';
@@ -15,7 +15,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
   if (!novel) {
     return {
-      title: 'Novel Not Found | SegyeNovels',
+      title: 'Novel Not Found',
       description: 'The requested web novel could not be found on SegyeNovels.',
       robots: { index: false, follow: false },
     };
@@ -26,17 +26,17 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     ? novel.description.replace(/\r?\n|\r/g, ' ').slice(0, 155) + '...'
     : `Read ${novel.title} online for free on SegyeNovels. Explore high quality Korean web novel translations with daily updates.`;
 
-  const titleStr = `${novel.title} - Read Online All Chapters | SegyeNovels`;
+  const baseTitle = `${novel.title} - Read Online All Chapters`;
   const canonicalSlug = novel.slug || id;
 
   return {
-    title: titleStr,
+    title: baseTitle,
     description: cleanDesc,
     alternates: {
       canonical: `https://www.segyenovels.space/novel/${canonicalSlug}`,
     },
     openGraph: {
-      title: titleStr,
+      title: `${baseTitle} | SegyeNovels`,
       description: cleanDesc,
       url: `https://www.segyenovels.space/novel/${canonicalSlug}`,
       type: 'book',
@@ -52,7 +52,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     },
     twitter: {
       card: 'summary_large_image',
-      title: titleStr,
+      title: `${baseTitle} | SegyeNovels`,
       description: cleanDesc,
       images: [novel.cover_image || '/images/logo-wordmark.png'],
     },
@@ -69,15 +69,7 @@ export default async function NovelDetailPage({ params }: PageProps) {
   ]);
 
   if (!novel) {
-    return (
-      <div style={{ minHeight: '80vh', background: 'var(--bg-primary)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)', gap: '16px', padding: '40px 20px' }}>
-        <h1 style={{ fontSize: '28px', color: 'var(--text-primary)', fontWeight: '700' }}>Novel Not Found</h1>
-        <p style={{ color: 'var(--text-secondary)' }}>This story may have been relocated or is currently unavailable.</p>
-        <Link href="/browse" style={{ color: 'var(--accent)', textDecoration: 'none', fontWeight: '600' }}>
-          ← Return to Novel Library
-        </Link>
-      </div>
-    );
+    notFound();
   }
 
   // 301 Permanent Redirect: If visitor or Googlebot hits raw MongoDB ID, redirect to clean keyword slug!

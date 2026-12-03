@@ -98,7 +98,7 @@ export default function GenresPage() {
           marginBottom: '32px'
         }}>
           {genresList.map((genre) => (
-            <Link key={genre.name} href={`/browse?genre=${genre.name}`} style={{ textDecoration: 'none' }}>
+            <Link key={genre.name} href={`/genres/${encodeURIComponent(genre.name.toLowerCase().trim().replace(/\s+/g, '-'))}`} style={{ textDecoration: 'none' }}>
               <span style={{
                 background: 'var(--bg-card)',
                 border: '1px solid var(--border)',
