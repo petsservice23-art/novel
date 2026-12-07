@@ -272,10 +272,10 @@ exports.saveParsedBook = async (req, res) => {
           const ext = contentType.includes('png') ? 'png' : 'jpg';
           const coverKey = `novels/${novel._id}/cover_${Date.now()}.${ext}`;
           
-          // 6s timeout safeguard for cover upload
+          // 12s timeout safeguard for cover upload
           const cdnUrl = await Promise.race([
             uploadImage(coverKey, buffer, contentType),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('Cover R2 timeout')), 6000))
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Cover R2 timeout')), 12000))
           ]);
           if (cdnUrl) novel.cover_image = cdnUrl;
         }
@@ -338,8 +338,18 @@ exports.saveParsedBook = async (req, res) => {
 
     // Update novel total chapters & timestamp
     novel.total_chapters = chaptersToInsert.length;
-    novel.updatedAt = new Date();
+    novel.updatedAt = novelData.updatedAt ? new Date(novelData.updatedAt) : new Date();
     await novel.save();
+
+    // Preserve explicit backdated createdAt/updatedAt when provided (bypass Mongoose timestamps auto-overwrite)
+    if (novelData.createdAt || novelData.updatedAt) {
+      const customDates = {};
+      if (novelData.createdAt) customDates.createdAt = new Date(novelData.createdAt);
+      if (novelData.updatedAt) customDates.updatedAt = new Date(novelData.updatedAt);
+      await Novel.collection.updateOne({ _id: novel._id }, { $set: customDates });
+      if (customDates.createdAt) novel.createdAt = customDates.createdAt;
+      if (customDates.updatedAt) novel.updatedAt = customDates.updatedAt;
+    }
 
     res.json({
       message: `Successfully created "${novel.title}" with ${chaptersToInsert.length} chapters!`,
@@ -349,6 +359,74 @@ exports.saveParsedBook = async (req, res) => {
   } catch (error) {
     console.error('Error saving parsed book:', error);
     res.status(500).json({ message: 'Failed to save book: ' + error.message });
+  }
+};
+
+// @desc    Append a batch of chapters to an existing novel (used for large imports)
+// @route   POST /api/admin/novel/:id/append-chapters
+exports.appendChapters = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { chapters: chaptersData, preserveTimeline = true } = req.body;
+
+    const novel = await Novel.findById(id);
+    if (!novel) return res.status(404).json({ message: 'Novel not found' });
+    if (!Array.isArray(chaptersData) || chaptersData.length === 0) {
+      return res.status(400).json({ message: 'chapters array is required' });
+    }
+
+    const concurrency = 50;
+    const r2Keys = new Array(chaptersData.length).fill(null);
+    const uploadSingle = async (novelId, chNum, content) => {
+      const p = uploadChapterContent(novelId, chNum, content);
+      const t = new Promise((_, rej) => setTimeout(() => rej(new Error('R2 timeout')), 7000));
+      return Promise.race([p, t]);
+    };
+
+    for (let i = 0; i < chaptersData.length; i += concurrency) {
+      const slice = chaptersData.slice(i, i + concurrency);
+      await Promise.all(slice.map(async (ch, idxInSlice) => {
+        const gIdx = i + idxInSlice;
+        const chNum = ch.chapter_number;
+        if (ch.content) {
+          try {
+            r2Keys[gIdx] = await uploadSingle(novel._id.toString(), chNum, ch.content);
+          } catch {
+            r2Keys[gIdx] = null;
+          }
+        }
+      }));
+    }
+
+    const docs = chaptersData.map((ch, idx) => {
+      const chNum = ch.chapter_number;
+      const isFree = chNum <= 50;
+      const r2Key = r2Keys[idx];
+      return {
+        novel_id: novel._id,
+        chapter_number: chNum,
+        title: ch.title ? ch.title.trim() : `Chapter ${chNum}`,
+        content: r2Key ? null : ch.content,
+        r2_key: r2Key,
+        tier: isFree ? 'free' : 'coin',
+        is_locked: !isFree,
+        price: isFree ? 0 : 10
+      };
+    });
+
+    await Chapter.insertMany(docs, { ordered: false }).catch(() => {});
+    const totalCount = await Chapter.countDocuments({ novel_id: novel._id });
+
+    if (preserveTimeline) {
+      await Novel.collection.updateOne({ _id: novel._id }, { $set: { total_chapters: totalCount } });
+    } else {
+      await Novel.findByIdAndUpdate(novel._id, { total_chapters: totalCount, updatedAt: new Date() });
+    }
+
+    res.json({ message: `Appended ${docs.length} chapters`, total_chapters: totalCount });
+  } catch (error) {
+    console.error('Error appending chapters:', error);
+    res.status(500).json({ message: 'Failed to append chapters: ' + error.message });
   }
 };
 

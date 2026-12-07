@@ -27,6 +27,7 @@ router.put('/novel/:id/toggle-visibility', adminController.toggleNovelVisibility
 router.post('/import-chapters', adminController.bulkImportChapters);
 router.post('/parse-book', upload.single('book'), adminController.parseUploadedBook);
 router.post('/save-parsed-book', adminController.saveParsedBook);
+router.post('/novel/:id/append-chapters', adminController.appendChapters);
 
 // Route 1: Direct Chapter Content & Metadata Update
 router.put('/chapter/:id', async (req, res) => {
