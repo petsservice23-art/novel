@@ -248,55 +248,6 @@ export default async function Home() {
           </div>
         </section>
 
-        {/* SECTION D: SEO INTERNAL LINK DIRECTORY (Helps Google discover all genres & stories) */}
-        <section style={{
-          marginTop: '64px',
-          padding: '32px 24px',
-          background: 'var(--bg-card)',
-          border: '1px solid var(--border)',
-          borderRadius: '16px'
-        }}>
-          <h2 style={{ fontSize: '16px', fontWeight: '800', marginBottom: '12px', color: 'var(--text-primary)' }}>
-            Read Popular Web Novels & Light Novels Online
-          </h2>
-          <p style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.6', marginBottom: '20px' }}>
-            SegyeNovels is a premier digital reading platform for translated Korean web novels, fantasy epics, romance novels, and reincarnation stories. Discover ongoing serialized novels updated daily with the first 50 chapters free for all readers.
-          </p>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
-            {['Romance', 'Fantasy', 'Action', 'Drama', 'Regression', 'Reincarnation', 'Comedy', 'Martial Arts', 'Sci-Fi'].map((genre) => (
-              <Link
-                key={genre}
-                href={`/genres/${genre.toLowerCase().trim().replace(/\s+/g, '-')}`}
-                style={{
-                  fontSize: '12px',
-                  fontWeight: '600',
-                  padding: '6px 12px',
-                  borderRadius: '100px',
-                  background: 'var(--bg-secondary)',
-                  border: '1px solid var(--border)',
-                  color: 'var(--text-primary)',
-                  textDecoration: 'none'
-                }}
-              >
-                {genre} Novels
-              </Link>
-            ))}
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', fontSize: '12px', color: 'var(--text-muted)' }}>
-            {novels.slice(0, 18).map(n => (
-              <Link
-                key={n._id}
-                href={`/novel/${n.slug || n._id}`}
-                style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}
-              >
-                {n.title}
-              </Link>
-            ))}
-          </div>
-        </section>
-
       </div>
     </div>
   );
