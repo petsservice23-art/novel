@@ -105,10 +105,52 @@ export default function BulkImporter() {
     }
   };
 
+  // Delete an individual parsed chapter from preview and resequence remaining chapters
+  const handleDeleteParsedChapter = (idx: number) => {
+    if (!parsedBook) return;
+    const removedChapter = parsedBook.chapters[idx];
+    const remaining = parsedBook.chapters.filter((_, i) => i !== idx);
+    const resequenced: ParsedChapter[] = remaining.map((ch, i) => {
+      const newNum = i + 1;
+      const isFree = newNum <= 50;
+      let nextTitle = ch.title;
+      const numMatch = ch.title.match(/^Chapter\s+\d+(\s*[:\-–—].*)?$/i);
+      if (numMatch) {
+        nextTitle = `Chapter ${newNum}${numMatch[1] || ''}`;
+      }
+      return {
+        ...ch,
+        chapter_number: newNum,
+        title: nextTitle,
+        tier: isFree ? 'free' : 'coin',
+        is_locked: !isFree,
+        price: isFree ? 0 : 10,
+      };
+    });
+
+    const freeCount = resequenced.filter((c) => c.tier === 'free').length;
+    setParsedBook({
+      ...parsedBook,
+      chapters: resequenced,
+      total_chapters: resequenced.length,
+      free_chapters: freeCount,
+      locked_chapters: resequenced.length - freeCount,
+    });
+
+    if (previewChapter && removedChapter && previewChapter.chapter_number === removedChapter.chapter_number) {
+      setPreviewChapter(null);
+    }
+    toast.success(`Removed "${removedChapter?.title || `Chapter ${idx + 1}`}" and resequenced ${resequenced.length} chapters`);
+  };
+
   // 3. Confirm & Upload Parsed Novel to Site
   const handleConfirmUpload = async () => {
     if (!parsedBook || !parsedBook.title) {
       toast.error('Novel metadata is required');
+      return;
+    }
+    if (parsedBook.chapters.length === 0) {
+      toast.error('At least 1 chapter is required to upload.');
       return;
     }
 
@@ -664,6 +706,23 @@ export default function BulkImporter() {
                             }}
                           >
                             Inspect Content
+                          </button>
+
+                          <button
+                            onClick={() => handleDeleteParsedChapter(idx)}
+                            title="Delete chapter and resequence"
+                            style={{
+                              background: 'rgba(239, 68, 68, 0.12)',
+                              color: '#ef4444',
+                              border: '1px solid rgba(239, 68, 68, 0.35)',
+                              padding: '4px 10px',
+                              borderRadius: '6px',
+                              fontSize: '12px',
+                              fontWeight: '700',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Delete
                           </button>
                         </div>
                       </div>
