@@ -6,6 +6,7 @@ const Novel = require('../models/Novel');
 const adminController = require('../controllers/adminController');
 const { uploadChapterContent, deleteR2Object } = require('../utils/r2Service');
 const { resequenceNovelChapters } = require('../utils/chapterSequence');
+const { cleanChapterContent } = require('../utils/textCleaner');
 const router = express.Router();
 
 const upload = multer({
@@ -43,9 +44,10 @@ router.put('/chapter/:id', async (req, res) => {
     if (title !== undefined) chapter.title = title;
     if (chapter_number !== undefined) chapter.chapter_number = chapter_number;
     if (content !== undefined) {
+      const cleanedContent = cleanChapterContent(content).content;
       const oldR2Key = chapter.r2_key;
       try {
-        const r2_key = await uploadChapterContent(chapter.novel_id, chapter.chapter_number, content);
+        const r2_key = await uploadChapterContent(chapter.novel_id, chapter.chapter_number, cleanedContent);
         chapter.r2_key = r2_key;
         chapter.content = null; // Stored in R2!
         if (oldR2Key && oldR2Key !== r2_key) {
@@ -53,7 +55,7 @@ router.put('/chapter/:id', async (req, res) => {
         }
       } catch (e) {
         console.error('R2 upload failed during chapter edit:', e.message);
-        chapter.content = content;
+        chapter.content = cleanedContent;
       }
     }
     if (tier !== undefined) {
@@ -166,12 +168,13 @@ router.put('/novel/:id/bulk-lock', async (req, res) => {
 router.post('/chapter', async (req, res) => {
   try {
     const { novel_id, title, content, chapter_number, tier } = req.body;
+    const cleanedContent = content !== undefined ? cleanChapterContent(content).content : content;
     const isLocked = tier === 'coin' || tier === 'paid';
     
     let r2_key = null;
-    if (content) {
+    if (cleanedContent) {
       try {
-        r2_key = await uploadChapterContent(novel_id, chapter_number, content);
+        r2_key = await uploadChapterContent(novel_id, chapter_number, cleanedContent);
       } catch (e) {
         console.error('R2 upload failed during chapter create:', e.message);
       }
@@ -180,7 +183,7 @@ router.post('/chapter', async (req, res) => {
     const newChapter = new Chapter({
       novel_id,
       title,
-      content: r2_key ? null : content,
+      content: r2_key ? null : cleanedContent,
       r2_key,
       chapter_number,
       tier: tier || 'free',

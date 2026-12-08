@@ -15,6 +15,7 @@ require('dotenv').config();
 const Novel = require('../models/Novel');
 const Chapter = require('../models/Chapter');
 const { uploadImage, uploadChapterContent } = require('../utils/r2Service');
+const { cleanParagraphArray } = require('../utils/textCleaner');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
@@ -294,7 +295,7 @@ function cleanChapterParagraphs($, containerSelector) {
       .filter(p => p.length > 0 && !/novelphoenix/i.test(p));
   }
 
-  return paragraphs;
+  return cleanParagraphArray(paragraphs).paragraphs;
 }
 
 function cleanChapterTitle(rawTitle, chNum) {

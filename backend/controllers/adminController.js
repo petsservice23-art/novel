@@ -4,6 +4,7 @@ const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const { parseEpub, parsePdf } = require('../utils/bookParser');
 const { uploadChapterContent, uploadImage } = require('../utils/r2Service');
+const { cleanChapterContent } = require('../utils/textCleaner');
 
 // @desc    Get admin dashboard stats
 // @route   GET /api/admin/stats
@@ -103,7 +104,7 @@ exports.bulkImportChapters = async (req, res) => {
     const chaptersToCreate = contents.map((content, index) => ({
       novel_id,
       title: titles[index] ? titles[index].trim() : `Chapter ${startNum + index}`,
-      content: content.trim(),
+      content: cleanChapterContent(content.trim()).content,
       chapter_number: startNum + index,
       tier: (startNum + index) > 10 ? 'coin' : 'free',
       is_locked: (startNum + index) > 10,
@@ -305,6 +306,7 @@ exports.saveParsedBook = async (req, res) => {
           const globalIdx = i + indexInSlice;
           const chNum = ch.chapter_number || (globalIdx + 1);
           if (ch.content) {
+            ch.content = cleanChapterContent(ch.content).content;
             try {
               r2Keys[globalIdx] = await uploadSingleChapterWithTimeout(novel._id.toString(), chNum, ch.content);
             } catch (err) {
@@ -389,6 +391,7 @@ exports.appendChapters = async (req, res) => {
         const gIdx = i + idxInSlice;
         const chNum = ch.chapter_number;
         if (ch.content) {
+          ch.content = cleanChapterContent(ch.content).content;
           try {
             r2Keys[gIdx] = await uploadSingle(novel._id.toString(), chNum, ch.content);
           } catch {

@@ -2,6 +2,7 @@ const AdmZip = require('adm-zip');
 const cheerio = require('cheerio');
 const pdfParse = require('pdf-parse');
 const path = require('path');
+const { cleanChapterContent } = require('./textCleaner');
 
 /**
  * Clean and normalize text paragraphs
@@ -173,6 +174,8 @@ async function parseEpub(buffer) {
       paragraphs = cleanParagraphs(bodyText);
     }
 
+    paragraphs = cleanChapterContent(paragraphs).content;
+
     // Filter out very short boilerplate or navigation-only pages (unless it has story content)
     const totalWords = paragraphs.reduce((sum, p) => sum + p.split(/\s+/).length, 0);
     const isCoverOrNav = totalWords < 35 && (
@@ -316,12 +319,13 @@ async function parsePdf(buffer) {
   const chapters = rawChapters.map((ch, idx) => {
     const chapterNum = idx + 1;
     const isFree = chapterNum <= 50;
-    const wordCount = ch.paragraphs.reduce((sum, p) => sum + p.split(/\s+/).length, 0);
+    const cleanedParagraphs = cleanChapterContent(ch.paragraphs).content;
+    const wordCount = cleanedParagraphs.reduce((sum, p) => sum + p.split(/\s+/).length, 0);
 
     return {
       chapter_number: chapterNum,
       title: ch.title || `Chapter ${chapterNum}`,
-      content: ch.paragraphs,
+      content: cleanedParagraphs,
       wordCount,
       tier: isFree ? 'free' : 'coin',
       is_locked: !isFree,

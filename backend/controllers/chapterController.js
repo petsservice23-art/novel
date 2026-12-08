@@ -3,6 +3,7 @@ const Chapter = require('../models/Chapter');
 const Novel = require('../models/Novel');
 const User = require('../models/User');
 const { uploadChapterContent, getChapterContent } = require('../utils/r2Service');
+const { cleanChapterContent } = require('../utils/textCleaner');
 
 // Helper to find novel by MongoDB ObjectId OR by unique slug
 const findNovelByIdOrSlug = async (identifier) => {
@@ -215,10 +216,11 @@ const addChapter = async (req, res) => {
     return res.status(403).json({ message: 'Not authorized to add chapter to this novel' });
   }
 
+  const cleanedContent = content ? cleanChapterContent(content).content : content;
   let r2_key = null;
-  if (content) {
+  if (cleanedContent) {
     try {
-      r2_key = await uploadChapterContent(novel_id, chapter_number, content);
+      r2_key = await uploadChapterContent(novel_id, chapter_number, cleanedContent);
     } catch (e) {
       console.error('Failed to upload chapter to R2:', e.message);
     }
@@ -228,7 +230,7 @@ const addChapter = async (req, res) => {
     novel_id,
     chapter_number,
     title,
-    content: r2_key ? null : content, // Clear MongoDB storage when offloaded to R2
+    content: r2_key ? null : cleanedContent, // Clear MongoDB storage when offloaded to R2
     r2_key,
     is_locked,
     price
