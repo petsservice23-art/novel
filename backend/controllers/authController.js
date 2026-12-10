@@ -1,4 +1,6 @@
+const mongoose = require('mongoose');
 const User = require('../models/User');
+const Novel = require('../models/Novel');
 const generateToken = require('../utils/generateToken');
 
 // @desc    Auth user & get token (supports Email OR Username)
@@ -104,8 +106,9 @@ const logoutUser = (req, res) => {
 // @access  Private
 const getUserProfile = async (req, res) => {
   const user = await User.findById(req.user._id)
-    .populate('library', 'title cover_image')
-    .populate('reading_history.novel_id', 'title cover_image');
+    .select('-password')
+    .populate('library', 'title slug cover_image author total_chapters')
+    .populate('reading_history.novel_id', 'title slug cover_image author total_chapters');
   if (user) {
     res.json(user);
   } else {
@@ -148,22 +151,41 @@ const updateUserProfile = async (req, res) => {
 // @route   POST /api/auth/library/:novelId
 // @access  Private
 const toggleLibrary = async (req, res) => {
-  const user = await User.findById(req.user._id);
-  if (!user) return res.status(404).json({ message: 'User not found' });
+  try {
+    const user = await User.findById(req.user._id);
+    if (!user) return res.status(404).json({ message: 'User not found' });
 
-  const novelId = req.params.novelId;
-  const index = user.library.indexOf(novelId);
+    const identifier = req.params.novelId;
+    const isObjectId = mongoose.Types.ObjectId.isValid(identifier);
+    const novel = await Novel.findOne(
+      isObjectId ? { $or: [{ _id: identifier }, { slug: identifier }] } : { slug: identifier }
+    ).select('_id title');
 
-  let isAdded = false;
-  if (index === -1) {
-    user.library.push(novelId);
-    isAdded = true;
-  } else {
-    user.library.splice(index, 1);
+    if (!novel) {
+      return res.status(404).json({ message: 'Novel not found' });
+    }
+
+    const targetIdStr = novel._id.toString();
+    const index = (user.library || []).findIndex((id) => id.toString() === targetIdStr);
+
+    let isAdded = false;
+    if (index === -1) {
+      user.library.push(novel._id);
+      isAdded = true;
+    } else {
+      user.library.splice(index, 1);
+    }
+
+    await user.save();
+    res.json({
+      message: isAdded ? 'Added to library' : 'Removed from library',
+      isAdded,
+      novelId: targetIdStr
+    });
+  } catch (error) {
+    console.error('toggleLibrary error:', error);
+    res.status(500).json({ message: 'Failed to update library' });
   }
-
-  await user.save();
-  res.json({ message: isAdded ? 'Added to library' : 'Removed from library', isAdded });
 };
 
 // @desc    Authenticate with Google (Access Token, ID Token, or UserInfo)

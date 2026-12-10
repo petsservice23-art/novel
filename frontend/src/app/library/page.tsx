@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import Link from 'next/link';
 import axios from 'axios';
+import { API_BASE_URL } from '@/utils/ssrApi';
 
 interface Novel {
   _id: string;
@@ -20,12 +21,16 @@ export default function LibraryPage() {
   const [fetching, setFetching] = useState(true);
 
   useEffect(() => {
+    if (loading) return;
+    if (!user) {
+      setFetching(false);
+      return;
+    }
+
     const fetchLibrary = async () => {
-      if (!user) return;
+      setFetching(true);
       try {
-        const token = document.cookie.split('jwt=')[1];
-        const res = await axios.get(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'}/auth/me`, {
-          headers: { Authorization: `Bearer ${token}` },
+        const res = await axios.get(`${API_BASE_URL}/auth/me`, {
           withCredentials: true
         });
         setNovels(res.data.library || []);
@@ -36,7 +41,7 @@ export default function LibraryPage() {
       }
     };
     fetchLibrary();
-  }, [user]);
+  }, [user, loading]);
 
   if (loading || fetching) return <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Loading Library...</div>;
 

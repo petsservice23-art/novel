@@ -26,9 +26,13 @@ export default function NovelInteractiveClient({
   const [isDescExpanded, setIsDescExpanded] = useState(false);
   const [isUnlockingAll, setIsUnlockingAll] = useState(false);
 
-  const isInLibrary = user?.library?.some((item: any) => 
-    (typeof item === 'string' ? item : item?._id) === novel._id
-  );
+  const isInLibrary = user?.library?.some((item: any) => {
+    if (typeof item === 'string') return item === novel._id || item === novel.slug;
+    return (
+      item?._id === novel._id ||
+      (novel.slug && item?.slug && item.slug === novel.slug)
+    );
+  });
 
   const handleToggleLibrary = async () => {
     if (!user) {
@@ -116,7 +120,7 @@ export default function NovelInteractiveClient({
     if (isNaN(num)) return;
     const exists = chapters.find(c => c.chapter_number === num);
     if (exists) {
-      router.push(`/novel/${novel._id}/chapter/${num}`);
+      router.push(`/novel/${novel.slug || novel._id}/chapter/${num}`);
     } else {
       toast.error(`Chapter ${num} not found.`);
     }

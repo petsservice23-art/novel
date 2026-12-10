@@ -5,35 +5,39 @@ const User = require('../models/User');
 // @access  Private
 const updateReadingStreak = async (req, res) => {
   const user = await User.findById(req.user._id);
+  if (!user) return res.status(401).json({ message: 'User not found' });
 
   const now = new Date();
-  const lastRead = user.reading_streak.last_read_date;
+  if (!user.reading_streak) {
+    user.reading_streak = { current_streak: 0, longest_streak: 0 };
+  }
+  const lastRead = user.reading_streak.last_read_date ? new Date(user.reading_streak.last_read_date) : null;
+  const todayMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
 
-  // Determine if streak continues, breaks, or increments
-  if (!lastRead) {
+  if (!lastRead || isNaN(lastRead.getTime())) {
     user.reading_streak.current_streak = 1;
-    user.reading_streak.longest_streak = 1;
+    user.reading_streak.longest_streak = Math.max(1, user.reading_streak.longest_streak || 0);
   } else {
-    const diffTime = Math.abs(now - lastRead);
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
-
-    if (diffDays === 1) {
-      // Consecutive day
-      user.reading_streak.current_streak += 1;
-      if (user.reading_streak.current_streak > user.reading_streak.longest_streak) {
+    const lastMidnight = Date.UTC(lastRead.getUTCFullYear(), lastRead.getUTCMonth(), lastRead.getUTCDate());
+    const diffDays = Math.round((todayMidnight - lastMidnight) / (1000 * 60 * 60 * 24));
+    if (diffDays === 0) {
+      user.reading_streak.current_streak = Math.max(1, user.reading_streak.current_streak || 1);
+      user.reading_streak.longest_streak = Math.max(user.reading_streak.longest_streak || 0, user.reading_streak.current_streak);
+    } else if (diffDays === 1) {
+      user.reading_streak.current_streak = (user.reading_streak.current_streak || 0) + 1;
+      if (user.reading_streak.current_streak > (user.reading_streak.longest_streak || 0)) {
         user.reading_streak.longest_streak = user.reading_streak.current_streak;
       }
-    } else if (diffDays > 1) {
-      // Streak broken
+    } else {
       user.reading_streak.current_streak = 1;
+      user.reading_streak.longest_streak = Math.max(1, user.reading_streak.longest_streak || 0);
     }
   }
 
   user.reading_streak.last_read_date = now;
-  user.xp += 10; // Award 10 XP per chapter read action
+  user.xp = (user.xp || 0) + 10;
 
-  // Badge Logic Example
-  if (user.xp >= 100 && !user.badges.includes('Novice Reader')) {
+  if (user.xp >= 100 && !(user.badges || []).includes('Novice Reader')) {
     user.badges.push('Novice Reader');
   }
 

@@ -15,6 +15,38 @@ const findNovelByIdOrSlug = async (identifier) => {
   return await Novel.findOne(query);
 };
 
+// Compute real word count from array, HTML, or plain text content
+const computeWordCount = (content) => {
+  if (!content) return 0;
+  if (Array.isArray(content)) {
+    return content.join(' ').replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+  }
+  if (typeof content === 'string') {
+    return content.replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+  }
+  return 0;
+};
+
+// Build 403 locked payload WITH real wordCount & readTime metadata (never leaks chapter text)
+const buildLockedResponse = async (chapter) => {
+  let rawContent = chapter.content;
+  if (!rawContent && chapter.r2_key) {
+    rawContent = await getChapterContent(chapter.r2_key).catch(() => null);
+  }
+  const wordCount = computeWordCount(rawContent);
+  return {
+    message: 'Chapter is locked',
+    tier: 'paid',
+    price: (typeof chapter.price === 'number' && chapter.price > 0) ? chapter.price : 10,
+    chapterId: chapter._id,
+    chapter_number: chapter.chapter_number,
+    title: chapter.title,
+    wordCount,
+    readTime: Math.max(1, Math.ceil(wordCount / 200)),
+    is_locked: true
+  };
+};
+
 // Helper: Resolve chapter content from R2 if stored externally
 const resolveChapterPayload = async (chapter, tier) => {
   const chapterObj = chapter.toObject ? chapter.toObject() : { ...chapter };
@@ -24,7 +56,14 @@ const resolveChapterPayload = async (chapter, tier) => {
       chapterObj.content = r2Content;
     }
   }
-  return { ...chapterObj, tier };
+  const wordCount = computeWordCount(chapterObj.content);
+  return {
+    ...chapterObj,
+    tier,
+    is_locked: false,
+    wordCount,
+    readTime: Math.max(1, Math.ceil(wordCount / 200))
+  };
 };
 
 // Helper: Determine chapter tier based on novel length and chapter number
@@ -113,12 +152,7 @@ const getChapterById = async (req, res) => {
     if (hasAccess) return res.json(await resolveChapterPayload(chapter, tier));
 
     // Return locked response with tier info for UI
-    return res.status(403).json({
-      message: 'Chapter is locked',
-      tier: 'paid',
-      price: chapter.price || 10,
-      chapterId: chapter._id
-    });
+    return res.status(403).json(await buildLockedResponse(chapter));
   } catch (error) {
     if (error.name === 'CastError') return res.status(404).json({ message: 'Chapter not found' });
     res.status(500).json({ message: 'Server Error' });
@@ -154,12 +188,7 @@ const getChapterByNumber = async (req, res) => {
     const hasAccess = await checkUserAccess(reqUser, chapter, tier);
     if (hasAccess) return res.json(await resolveChapterPayload(chapter, tier));
 
-    return res.status(403).json({
-      message: 'Chapter is locked',
-      tier: 'paid',
-      price: chapter.price || 10,
-      chapterId: chapter._id
-    });
+    return res.status(403).json(await buildLockedResponse(chapter));
   } catch (error) {
     if (error.name === 'CastError') return res.status(404).json({ message: 'Chapter not found' });
     res.status(500).json({ message: 'Server Error' });
@@ -180,14 +209,24 @@ const unlockChapter = async (req, res) => {
     if (!chapter) return res.status(404).json({ message: 'Chapter not found' });
 
     const user = await User.findById(req.user._id);
-
-    if (user.unlocked_chapters.map(id => id.toString()).includes(chapter._id.toString())) {
-      return res.status(400).json({ message: 'Chapter already unlocked' });
-    }
+    if (!user) return res.status(401).json({ message: 'User not found' });
 
     const novel = await Novel.findById(chapter.novel_id);
-    const tier = getChapterTier(chapter.chapter_number, novel.total_chapters);
-    const price = 10;
+    const tier = getChapterTier(chapter.chapter_number, novel?.total_chapters || 0);
+
+    const hasAccess = await checkUserAccess(user, chapter, tier);
+    if (hasAccess) {
+      const unlockedPayload = await resolveChapterPayload(chapter, tier);
+      return res.json({
+        message: 'Chapter unlocked!',
+        alreadyUnlocked: true,
+        coins: user.coins,
+        tier,
+        chapter: unlockedPayload
+      });
+    }
+
+    const price = (typeof chapter.price === 'number' && chapter.price > 0) ? chapter.price : 10;
 
     if (user.coins < price) {
       return res.status(400).json({ message: 'Insufficient coins', coins: user.coins });
@@ -197,7 +236,13 @@ const unlockChapter = async (req, res) => {
     user.unlocked_chapters.push(chapter._id);
     await user.save();
 
-    res.json({ message: 'Chapter unlocked!', coins: user.coins, tier });
+    const unlockedPayload = await resolveChapterPayload(chapter, tier);
+    res.json({
+      message: 'Chapter unlocked!',
+      coins: user.coins,
+      tier,
+      chapter: unlockedPayload
+    });
   } catch (error) {
     res.status(500).json({ message: 'Server Error' });
   }

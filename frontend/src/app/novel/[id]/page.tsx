@@ -317,7 +317,7 @@ export default async function NovelDetailPage({ params }: PageProps) {
 
         {/* Interactive Chapters Client with Search, Range Tabs, Library & Unlock-All */}
         <section style={{ width: '100%' }}>
-          <NovelInteractiveClient novel={{ ...novel, _id: canonicalSlug }} chapters={chapters} />
+          <NovelInteractiveClient novel={novel} chapters={chapters} />
         </section>
 
         {/* Recommended / Similar Novels (Internal link SEO & Retention) */}

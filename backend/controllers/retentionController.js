@@ -1,7 +1,39 @@
+const mongoose = require('mongoose');
 const User = require('../models/User');
 const Chapter = require('../models/Chapter');
 const Novel = require('../models/Novel');
 const { getChapterTier } = require('./chapterController');
+
+// Calendar-day streak helper (handles cross-midnight and prevents multiple same-day increments)
+const applyCalendarReadingStreak = (user, now = new Date()) => {
+  if (!user.reading_streak) {
+    user.reading_streak = { current_streak: 0, longest_streak: 0 };
+  }
+  const lastRead = user.reading_streak.last_read_date ? new Date(user.reading_streak.last_read_date) : null;
+  const todayMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+
+  if (!lastRead || isNaN(lastRead.getTime())) {
+    user.reading_streak.current_streak = 1;
+    user.reading_streak.longest_streak = Math.max(1, user.reading_streak.longest_streak || 0);
+  } else {
+    const lastMidnight = Date.UTC(lastRead.getUTCFullYear(), lastRead.getUTCMonth(), lastRead.getUTCDate());
+    const diffDays = Math.round((todayMidnight - lastMidnight) / (1000 * 60 * 60 * 24));
+    if (diffDays === 0) {
+      // Same calendar day: ensure at least 1 if previously 0
+      user.reading_streak.current_streak = Math.max(1, user.reading_streak.current_streak || 1);
+      user.reading_streak.longest_streak = Math.max(user.reading_streak.longest_streak || 0, user.reading_streak.current_streak);
+    } else if (diffDays === 1) {
+      user.reading_streak.current_streak = (user.reading_streak.current_streak || 0) + 1;
+      if (user.reading_streak.current_streak > (user.reading_streak.longest_streak || 0)) {
+        user.reading_streak.longest_streak = user.reading_streak.current_streak;
+      }
+    } else {
+      user.reading_streak.current_streak = 1;
+      user.reading_streak.longest_streak = Math.max(1, user.reading_streak.longest_streak || 0);
+    }
+  }
+  user.reading_streak.last_read_date = now;
+};
 
 // @desc    Claim daily login reward (5 coins)
 // @route   POST /api/retention/daily-reward
@@ -92,48 +124,52 @@ const getRecommendations = async (req, res) => {
 // @access  Private
 const trackRead = async (req, res) => {
   try {
-    const { novelId, chapterNumber } = req.body;
+    const { novelId: rawNovelId, chapterNumber } = req.body;
     const user = await User.findById(req.user._id);
+    if (!user) return res.status(401).json({ message: 'User not found' });
 
-    // Update reading history
-    const existingIdx = user.reading_history.findIndex(
-      h => h.novel_id?.toString() === novelId
-    );
-
-    if (existingIdx >= 0) {
-      user.reading_history[existingIdx].last_chapter_read = chapterNumber;
-      user.reading_history[existingIdx].updated_at = new Date();
-    } else {
-      user.reading_history.push({ novel_id: novelId, last_chapter_read: chapterNumber });
+    // Resolve slug OR ObjectId to canonical Novel._id
+    let resolvedNovelId = rawNovelId;
+    if (rawNovelId) {
+      const isObjId = mongoose.Types.ObjectId.isValid(rawNovelId);
+      const novel = await Novel.findOne(
+        isObjId ? { $or: [{ _id: rawNovelId }, { slug: rawNovelId }] } : { slug: rawNovelId }
+      ).select('_id').lean();
+      if (novel) resolvedNovelId = novel._id;
     }
 
-    // Update reading streak
-    const now = new Date();
-    const lastRead = user.reading_streak?.last_read_date;
-    if (lastRead) {
-      const diffMs = now - new Date(lastRead);
-      const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-      if (diffDays === 1) {
-        user.reading_streak.current_streak += 1;
-        if (user.reading_streak.current_streak > user.reading_streak.longest_streak) {
-          user.reading_streak.longest_streak = user.reading_streak.current_streak;
-        }
-      } else if (diffDays > 1) {
-        user.reading_streak.current_streak = 1;
+    const chNum = Number(chapterNumber) || 1;
+    if (resolvedNovelId && mongoose.Types.ObjectId.isValid(resolvedNovelId)) {
+      const resolvedStr = resolvedNovelId.toString();
+      const existingIdx = (user.reading_history || []).findIndex(
+        h => h.novel_id?.toString() === resolvedStr
+      );
+
+      if (existingIdx >= 0) {
+        user.reading_history[existingIdx].last_chapter_read = chNum;
+        user.reading_history[existingIdx].updated_at = new Date();
+      } else {
+        user.reading_history.push({ novel_id: resolvedNovelId, last_chapter_read: chNum, updated_at: new Date() });
       }
-    } else {
-      user.reading_streak.current_streak = 1;
-      user.reading_streak.longest_streak = 1;
     }
-    user.reading_streak.last_read_date = now;
+
+    // Update calendar-day reading streak & XP
+    applyCalendarReadingStreak(user, new Date());
+    user.xp = (user.xp || 0) + 10;
+    if (user.xp >= 100 && !(user.badges || []).includes('Novice Reader')) {
+      user.badges.push('Novice Reader');
+    }
 
     await user.save();
 
     res.json({
       streak: user.reading_streak,
+      xp: user.xp,
+      badges: user.badges,
       readingHistory: user.reading_history
     });
   } catch (err) {
+    console.error('trackRead error:', err);
     res.status(500).json({ message: 'Server Error' });
   }
 };

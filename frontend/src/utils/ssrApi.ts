@@ -44,6 +44,8 @@ export interface ChapterItem {
   price?: number;
   tier?: string;
   chapterId?: string;
+  wordCount?: number;
+  readTime?: number;
   createdAt?: string;
 }
 
@@ -115,7 +117,9 @@ export async function fetchChapterByNum(
         is_locked: true,
         price: data.price || 10,
         tier: data.tier || 'coin',
-        chapterId: data.chapterId || ''
+        chapterId: data.chapterId || '',
+        wordCount: typeof data.wordCount === 'number' ? data.wordCount : 0,
+        readTime: typeof data.readTime === 'number' ? data.readTime : 1,
       };
     }
 

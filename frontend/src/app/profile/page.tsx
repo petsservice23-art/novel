@@ -120,8 +120,13 @@ function ProfileContent() {
 
   // Stats calculation
   const libraryNovels = profileData?.library || user.library || [];
+  const readingHistory = [...(profileData?.reading_history || user.reading_history || [])]
+    .filter((h: any) => h?.novel_id)
+    .sort((a: any, b: any) => new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime());
   const bookmarkedCount = libraryNovels.length;
-  const chaptersReadCount = profileData?.reading_history?.length || user.reading_history?.length || 0;
+  const currentStreak = profileData?.reading_streak?.current_streak ?? user.reading_streak?.current_streak ?? 0;
+  const longestStreak = profileData?.reading_streak?.longest_streak ?? user.reading_streak?.longest_streak ?? 0;
+  const chaptersReadCount = readingHistory.length;
   const unlockedChaptersCount = profileData?.unlocked_chapters?.length || user.unlocked_chapters?.length || 0;
   const coinsSpent = unlockedChaptersCount * 10;
   const memberSince = profileData?.createdAt ? new Date(profileData.createdAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'October 2024';
@@ -170,18 +175,66 @@ function ProfileContent() {
               <p style={{ color: 'var(--text-secondary)', fontSize: '14px' }}>Your reading activity at a glance</p>
             </div>
 
-            {/* 4 Stat Cards: strictly 2 columns on mobile, 4 on desktop */}
+            {/* 5 Stat Cards: responsive grid */}
             <div style={{ 
               display: 'grid', 
-              gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', 
+              gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', 
               gap: '12px', 
               marginBottom: '36px' 
             }}>
+              <StatCard count={currentStreak} label={`Day Streak (Best: ${longestStreak})`} icon="🔥" color="#ef4444" />
               <StatCard count={bookmarkedCount} label="Bookmarked" icon="🔖" color="#8E6BAF" />
-              <StatCard count={chaptersReadCount} label="Chapters Read" icon="📖" color="#10b981" />
+              <StatCard count={chaptersReadCount} label="Novels Read" icon="📖" color="#10b981" />
               <StatCard count={unlockedChaptersCount} label="Unlocked" icon="🔓" color="#6366f1" />
               <StatCard count={coinsSpent} label="Coins Spent" icon="©" color="#f59e0b" />
             </div>
+
+            {/* Continue Reading Section */}
+            {readingHistory.length > 0 && (
+              <div style={{ marginBottom: '36px' }}>
+                <h2 style={{ fontSize: '18px', fontWeight: '700', color: 'var(--text-primary)', marginBottom: '14px' }}>
+                  Continue Reading ({readingHistory.length})
+                </h2>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '12px' }}>
+                  {readingHistory.slice(0, 6).map((item: any, i: number) => {
+                    const n = item.novel_id;
+                    const slugOrId = n?.slug || n?._id;
+                    if (!slugOrId) return null;
+                    return (
+                      <Link
+                        key={`${slugOrId}-${i}`}
+                        href={`/novel/${slugOrId}/chapter/${item.last_chapter_read || 1}`}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '12px',
+                          background: 'var(--bg-card)',
+                          border: '1px solid var(--border)',
+                          borderRadius: '12px',
+                          padding: '10px',
+                          textDecoration: 'none',
+                          boxShadow: 'var(--shadow-sm)'
+                        }}
+                      >
+                        <img
+                          src={n.cover_image || '/images/logo-wordmark.png'}
+                          alt={n.title}
+                          style={{ width: '44px', height: '60px', objectFit: 'cover', borderRadius: '6px', flexShrink: 0 }}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '13px', fontWeight: '700', color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {n.title}
+                          </div>
+                          <div style={{ fontSize: '12px', color: 'var(--accent)', fontWeight: '600', marginTop: '4px' }}>
+                            Resume Chapter {item.last_chapter_read || 1} →
+                          </div>
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Bookmarked Library Section */}
             {bookmarkedCount === 0 ? (
