@@ -144,12 +144,61 @@ exports.getUserDetails = async (req, res) => {
       .filter(t => t.status === 'success')
       .reduce((sum, t) => sum + (t.amount || 0), 0);
 
+    // Group user's coin-unlocked chapters by novel
+    const unlockedIds = user.unlocked_chapters || [];
+    let unlockedNovels = [];
+    if (unlockedIds.length > 0) {
+      const unlockedDocs = await Chapter.find({ _id: { $in: unlockedIds } })
+        .select('_id novel_id chapter_number title price')
+        .sort({ chapter_number: 1 })
+        .lean();
+
+      const novelIds = [...new Set(unlockedDocs.map(c => c.novel_id?.toString()).filter(Boolean))];
+      const novels = await Novel.find({ _id: { $in: novelIds } })
+        .select('_id title slug cover_image author total_chapters')
+        .lean();
+      const novelMap = new Map(novels.map(n => [n._id.toString(), n]));
+
+      const groupedMap = new Map();
+      for (const ch of unlockedDocs) {
+        const nid = ch.novel_id?.toString();
+        if (!nid) continue;
+        const novel = novelMap.get(nid);
+        if (!groupedMap.has(nid)) {
+          groupedMap.set(nid, {
+            novelId: nid,
+            title: novel?.title || 'Deleted / Unknown Novel',
+            slug: novel?.slug || nid,
+            cover_image: novel?.cover_image || '',
+            author: novel?.author || '',
+            total_chapters: novel?.total_chapters || 0,
+            unlockedCount: 0,
+            totalCoinsSpent: 0,
+            chapters: []
+          });
+        }
+        const entry = groupedMap.get(nid);
+        entry.unlockedCount += 1;
+        entry.totalCoinsSpent += (typeof ch.price === 'number' && ch.price > 0) ? ch.price : 10;
+        entry.chapters.push({
+          _id: ch._id,
+          chapter_number: ch.chapter_number,
+          title: ch.title || `Chapter ${ch.chapter_number}`,
+          price: ch.price ?? 10
+        });
+      }
+
+      unlockedNovels = [...groupedMap.values()].sort((a, b) => b.unlockedCount - a.unlockedCount);
+    }
+
     res.json({
       user,
       transactions,
+      unlockedNovels,
       stats: {
         libraryCount: user.library?.length || 0,
         unlockedCount: user.unlocked_chapters?.length || 0,
+        unlockedNovelsCount: unlockedNovels.length,
         readingHistoryCount: user.reading_history?.length || 0,
         transactionsCount: transactions.length,
         totalSpent: totalSpent.toFixed(2)

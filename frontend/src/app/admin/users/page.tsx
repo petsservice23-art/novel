@@ -25,12 +25,33 @@ interface User {
   updatedAt?: string;
 }
 
+interface UnlockedNovelChapter {
+  _id: string;
+  chapter_number: number;
+  title: string;
+  price: number;
+}
+
+interface UnlockedNovelGroup {
+  novelId: string;
+  title: string;
+  slug: string;
+  cover_image?: string;
+  author?: string;
+  total_chapters?: number;
+  unlockedCount: number;
+  totalCoinsSpent: number;
+  chapters: UnlockedNovelChapter[];
+}
+
 interface UserDetailsResponse {
   user: User;
   transactions: any[];
+  unlockedNovels?: UnlockedNovelGroup[];
   stats: {
     libraryCount: number;
     unlockedCount: number;
+    unlockedNovelsCount?: number;
     readingHistoryCount: number;
     transactionsCount: number;
     totalSpent: string;
@@ -47,7 +68,8 @@ export default function ManageUsers() {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [modalLoading, setModalLoading] = useState(false);
   const [userDetails, setUserDetails] = useState<UserDetailsResponse | null>(null);
-  const [activeTab, setActiveTab] = useState<'info' | 'edit' | 'transactions'>('info');
+  const [activeTab, setActiveTab] = useState<'info' | 'edit' | 'transactions' | 'unlocked'>('info');
+  const [expandedUnlockNovelIds, setExpandedUnlockNovelIds] = useState<Record<string, boolean>>({});
 
   // Edit Form State
   const [editForm, setEditForm] = useState({
@@ -106,6 +128,7 @@ export default function ManageUsers() {
   const handleCloseModal = () => {
     setSelectedUserId(null);
     setUserDetails(null);
+    setExpandedUnlockNovelIds({});
   };
 
   // Save Edit Changes
@@ -592,7 +615,7 @@ export default function ManageUsers() {
                 </div>
 
                 {/* Modal Navigation Tabs */}
-                <div style={{ display: 'flex', gap: '8px', borderBottom: '2px solid var(--border)', marginBottom: '20px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', borderBottom: '2px solid var(--border)', marginBottom: '20px' }}>
                   <button
                     onClick={() => setActiveTab('info')}
                     style={{
@@ -622,6 +645,16 @@ export default function ManageUsers() {
                     }}
                   >
                     Purchases ({userDetails.transactions?.length || 0})
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('unlocked')}
+                    style={{
+                      ...tabStyle,
+                      borderBottom: activeTab === 'unlocked' ? '2px solid var(--accent)' : '2px solid transparent',
+                      color: activeTab === 'unlocked' ? 'var(--text-primary)' : 'var(--text-muted)'
+                    }}
+                  >
+                    Unlocked Novels ({userDetails.unlockedNovels?.length ?? 0})
                   </button>
                 </div>
 
@@ -841,6 +874,155 @@ export default function ManageUsers() {
                     ) : (
                       <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
                         No coin purchase transactions found for this user.
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 4: Unlocked Novels & Chapters */}
+                {activeTab === 'unlocked' && (
+                  <div>
+                    {userDetails.unlockedNovels && userDetails.unlockedNovels.length > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                        <div style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          fontSize: '12px',
+                          fontWeight: '700',
+                          color: 'var(--text-secondary)',
+                          padding: '0 2px'
+                        }}>
+                          <span>
+                            {userDetails.unlockedNovels.length} novel{userDetails.unlockedNovels.length === 1 ? '' : 's'} with unlocked chapters
+                          </span>
+                          <span style={{ color: 'var(--accent)', fontWeight: '800' }}>
+                            Total: {userDetails.stats?.unlockedCount ?? 0} chapter{(userDetails.stats?.unlockedCount ?? 0) === 1 ? '' : 's'}
+                          </span>
+                        </div>
+
+                        {userDetails.unlockedNovels.map((novelGroup) => {
+                          const isExpanded = !!expandedUnlockNovelIds[novelGroup.novelId];
+                          return (
+                            <div
+                              key={novelGroup.novelId}
+                              style={{
+                                background: 'var(--bg-secondary)',
+                                border: '1px solid var(--border)',
+                                borderRadius: '12px',
+                                padding: '14px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '10px'
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1 }}>
+                                  {novelGroup.cover_image ? (
+                                    <img
+                                      src={novelGroup.cover_image}
+                                      alt={novelGroup.title}
+                                      style={{
+                                        width: '40px',
+                                        height: '54px',
+                                        objectFit: 'cover',
+                                        borderRadius: '6px',
+                                        border: '1px solid var(--border)',
+                                        flexShrink: 0
+                                      }}
+                                    />
+                                  ) : null}
+                                  <div style={{ minWidth: 0 }}>
+                                    <a
+                                      href={`/novel/${novelGroup.slug || novelGroup.novelId}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      style={{
+                                        fontWeight: '800',
+                                        color: 'var(--text-primary)',
+                                        fontSize: '14px',
+                                        textDecoration: 'none',
+                                        display: 'block'
+                                      }}
+                                    >
+                                      {novelGroup.title}
+                                    </a>
+                                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                      {novelGroup.author ? `${novelGroup.author} • ` : ''}~{novelGroup.totalCoinsSpent} coins spent
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                                  <span style={{
+                                    padding: '4px 10px',
+                                    borderRadius: '999px',
+                                    background: 'var(--accent-soft)',
+                                    border: '1px solid var(--accent)',
+                                    color: 'var(--accent)',
+                                    fontSize: '12px',
+                                    fontWeight: '800'
+                                  }}>
+                                    {novelGroup.unlockedCount} ch unlocked
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedUnlockNovelIds((prev) => ({
+                                        ...prev,
+                                        [novelGroup.novelId]: !prev[novelGroup.novelId]
+                                      }))
+                                    }
+                                    style={{
+                                      background: 'var(--bg-card)',
+                                      border: '1px solid var(--border)',
+                                      color: 'var(--text-primary)',
+                                      padding: '4px 10px',
+                                      borderRadius: '6px',
+                                      fontSize: '11px',
+                                      fontWeight: '700',
+                                      cursor: 'pointer'
+                                    }}
+                                  >
+                                    {isExpanded ? 'Hide Chapters' : 'Show Chapters'}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isExpanded && (
+                                <div style={{
+                                  display: 'flex',
+                                  flexWrap: 'wrap',
+                                  gap: '6px',
+                                  paddingTop: '8px',
+                                  borderTop: '1px solid var(--border)'
+                                }}>
+                                  {novelGroup.chapters.map((ch) => (
+                                    <span
+                                      key={ch._id}
+                                      title={`${ch.title} (${ch.price} coins)`}
+                                      style={{
+                                        background: 'var(--bg-card)',
+                                        border: '1px solid var(--border)',
+                                        color: 'var(--text-primary)',
+                                        padding: '4px 9px',
+                                        borderRadius: '6px',
+                                        fontSize: '11px',
+                                        fontWeight: '700'
+                                      }}
+                                    >
+                                      Ch. {ch.chapter_number}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
+                        This user has not unlocked any chapters with coins yet.
                       </div>
                     )}
                   </div>
