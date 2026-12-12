@@ -130,7 +130,7 @@ const NovelCard = ({ novel, badge }: { novel: NovelItem; badge?: string }) => {
 };
 
 export default async function Home() {
-  const novels = await fetchAllNovels();
+  const novels = await fetchAllNovels(120);
 
   // Data slices for sections
   const sortedByUpdated = [...novels].sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());

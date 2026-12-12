@@ -130,6 +130,17 @@ export default function ManageNovels() {
     }
   };
 
+  const triggerRevalidate = (chapterNum?: number | string) => {
+    const slugOrId = novels.find(n => n._id === selectedNovel)?.slug || selectedNovel;
+    if (!slugOrId) return;
+    fetch('/api/revalidate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ slug: slugOrId, chapterNumber: chapterNum }),
+    }).catch(() => {});
+  };
+
   // 2.5 Delete Individual Chapter
   const handleConfirmDeleteChapter = async () => {
     if (!chapterToDelete) return;
@@ -151,6 +162,7 @@ export default function ManageNovels() {
       if (res.data.remainingCount !== undefined) {
         setNovels(prev => prev.map(n => n._id === selectedNovel ? { ...n, total_chapters: res.data.remainingCount } : n));
       }
+      triggerRevalidate(chapterToDelete.chapter_number);
       setChapterToDelete(null);
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to delete chapter');
@@ -167,6 +179,7 @@ export default function ManageNovels() {
       await axios.put(`${API_URL}/admin/novel/${selectedNovel}`, novelMeta);
       toast.success('Novel metadata saved successfully!');
       setNovels(novels.map(n => n._id === selectedNovel ? { ...n, ...novelMeta } : n));
+      triggerRevalidate();
     } catch (err) {
       toast.error('Failed to save metadata');
     } finally {
@@ -186,6 +199,7 @@ export default function ManageNovels() {
         ...c,
         tier: c.chapter_number <= bulkFreeUntil ? 'free' : 'coin'
       })));
+      triggerRevalidate();
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to apply bulk locking');
     } finally {
@@ -198,7 +212,9 @@ export default function ManageNovels() {
     try {
       await axios.put(`${API_URL}/admin/chapter/${chapterId}`, { tier: newTier });
       toast.success('Locking rules updated!');
+      const chObj = chapters.find(c => c._id === chapterId);
       setChapters(chapters.map(c => c._id === chapterId ? { ...c, tier: newTier } : c));
+      triggerRevalidate(chObj?.chapter_number);
     } catch (err) {
       toast.error('Failed to update tier');
     }
@@ -221,7 +237,9 @@ export default function ManageNovels() {
     try {
       await axios.put(`${API_URL}/admin/chapter/${chapterId}`, { title: tempTitle.trim() });
       toast.success('Chapter title updated!');
+      const chObj = chapters.find(c => c._id === chapterId);
       setChapters(chapters.map(c => c._id === chapterId ? { ...c, title: tempTitle.trim() } : c));
+      triggerRevalidate(chObj?.chapter_number);
       setEditingTitleId(null);
     } catch (err) {
       toast.error('Failed to update chapter title');
@@ -282,6 +300,7 @@ export default function ManageNovels() {
         toast.success('Chapter content and title saved successfully!');
         setChapters(chapters.map(c => c._id === editingChapter._id ? { ...c, title: editingChapter.title } : c));
       }
+      triggerRevalidate(editingChapter.chapter_number);
       setEditingChapter(null);
     } catch (err: any) {
       toast.error('Failed to save chapter content');

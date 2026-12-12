@@ -5,6 +5,13 @@ import { fetchNovelById, fetchNovelChapters, fetchAllNovels } from '@/utils/ssrA
 import NovelInteractiveClient from '@/components/NovelInteractiveClient';
 import SynopsisToggle from '@/components/SynopsisToggle';
 
+export const revalidate = 3600; // 1 hour ISR
+export const dynamicParams = true;
+
+export function generateStaticParams() {
+  return []; // On-demand ISR
+}
+
 interface PageProps {
   params: Promise<{ id: string }>;
 }
@@ -63,9 +70,9 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function NovelDetailPage({ params }: PageProps) {
   const { id } = await params;
   const [novel, chapters, allNovels] = await Promise.all([
-    fetchNovelById(id),
-    fetchNovelChapters(id),
-    fetchAllNovels()
+    fetchNovelById(id, 3600),
+    fetchNovelChapters(id, 3600),
+    fetchAllNovels(3600)
   ]);
 
   if (!novel) {

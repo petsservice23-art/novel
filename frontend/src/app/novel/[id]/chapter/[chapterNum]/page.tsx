@@ -1,9 +1,15 @@
 import { Metadata } from 'next';
 import { permanentRedirect, notFound } from 'next/navigation';
-import { headers } from 'next/headers';
 import Link from 'next/link';
 import { fetchNovelById, fetchChapterByNum } from '@/utils/ssrApi';
 import ChapterReaderClient from '@/components/ChapterReaderClient';
+
+export const revalidate = 604800; // 7 days ISR
+export const dynamicParams = true;
+
+export function generateStaticParams() {
+  return []; // On-demand ISR: built on first request, cached for 7 days
+}
 
 interface PageProps {
   params: Promise<{ id: string; chapterNum: string }>;
@@ -14,7 +20,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const num = parseInt(chapterNum, 10) || 1;
 
   const [novel, chapter] = await Promise.all([
-    fetchNovelById(id),
+    fetchNovelById(id, 604800),
     fetchChapterByNum(id, num)
   ]);
 
@@ -78,13 +84,10 @@ export default async function ChapterReadingPage({ params }: PageProps) {
   const { id, chapterNum } = await params;
   const num = parseInt(chapterNum, 10) || 1;
 
-  // Retrieve incoming Cookie header to pass auth to backend if user is logged in
-  const headersList = await headers();
-  const cookieHeader = headersList.get('cookie') || null;
-
+  // Anonymous shared fetch (user-specific unlock/VIP access resolves client-side)
   const [novel, chapter] = await Promise.all([
-    fetchNovelById(id),
-    fetchChapterByNum(id, num, cookieHeader)
+    fetchNovelById(id, 604800),
+    fetchChapterByNum(id, num)
   ]);
 
   if (!novel || !chapter) {
@@ -98,7 +101,8 @@ export default async function ChapterReadingPage({ params }: PageProps) {
 
   const canonicalSlug = novel.slug || id;
   const isLocked = Boolean(chapter.is_locked);
-  const rawContent = chapter.content;
+  const rawContent = isLocked ? undefined : chapter.content;
+  const safeChapter = isLocked ? { ...chapter, content: undefined } : chapter;
 
   // Compute word count and estimated reading time (using backend metadata for locked chapters too)
   let wordCount = typeof chapter.wordCount === 'number' && chapter.wordCount > 0 ? chapter.wordCount : 0;
@@ -187,7 +191,7 @@ export default async function ChapterReadingPage({ params }: PageProps) {
       {/* Interactive Reader Shell + Chapter Content (SSR HTML intact + reactive client unlock & tracking) */}
       <ChapterReaderClient
         novel={novel}
-        chapter={chapter}
+        chapter={safeChapter}
         chapterNum={num}
         novelId={canonicalSlug}
         isLocked={isLocked}

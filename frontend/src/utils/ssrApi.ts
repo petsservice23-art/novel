@@ -1,3 +1,5 @@
+import { cache } from 'react';
+
 // Central SSR & Client API configuration
 const getApiBaseUrl = () => {
   if (process.env.INTERNAL_API_URL) return process.env.INTERNAL_API_URL;
@@ -49,10 +51,10 @@ export interface ChapterItem {
   createdAt?: string;
 }
 
-export async function fetchAllNovels(): Promise<NovelItem[]> {
+export const fetchAllNovels = cache(async (revalidateSeconds: number = 3600): Promise<NovelItem[]> => {
   try {
     const res = await fetch(`${API_BASE_URL}/novels`, {
-      next: { revalidate: 120 } // Revalidate every 2 minutes
+      next: { revalidate: revalidateSeconds }
     });
     if (!res.ok) return [];
     const data = await res.json();
@@ -63,12 +65,12 @@ export async function fetchAllNovels(): Promise<NovelItem[]> {
     console.error('SSR fetchAllNovels error:', err);
     return [];
   }
-}
+});
 
-export async function fetchNovelById(id: string): Promise<NovelItem | null> {
+export const fetchNovelById = cache(async (id: string, revalidateSeconds: number = 3600): Promise<NovelItem | null> => {
   try {
     const res = await fetch(`${API_BASE_URL}/novels/${id}`, {
-      next: { revalidate: 120 }
+      next: { revalidate: revalidateSeconds }
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -78,12 +80,12 @@ export async function fetchNovelById(id: string): Promise<NovelItem | null> {
     console.error(`SSR fetchNovelById(${id}) error:`, err);
     return null;
   }
-}
+});
 
-export async function fetchNovelChapters(novelId: string): Promise<ChapterItem[]> {
+export const fetchNovelChapters = cache(async (novelId: string, revalidateSeconds: number = 3600): Promise<ChapterItem[]> => {
   try {
     const res = await fetch(`${API_BASE_URL}/chapters/novel/${novelId}`, {
-      next: { revalidate: 120 }
+      next: { revalidate: revalidateSeconds }
     });
     if (!res.ok) return [];
     const data = await res.json();
@@ -93,20 +95,20 @@ export async function fetchNovelChapters(novelId: string): Promise<ChapterItem[]
     console.error(`SSR fetchNovelChapters(${novelId}) error:`, err);
     return [];
   }
-}
+});
 
-export async function fetchChapterByNum(
-  novelId: string, 
-  chapterNum: string | number, 
-  cookieHeader?: string | null
-): Promise<ChapterItem | null> {
+/**
+ * Anonymous, public SSR chapter fetch wrapped in React cache() to dedupe
+ * generateMetadata and Page calls, and cached on ISR for 7 days (604800s).
+ * Never sends cookies or user auth tokens; never returns locked chapter text.
+ */
+export const fetchChapterByNum = cache(async (
+  novelId: string,
+  chapterNum: string | number
+): Promise<ChapterItem | null> => {
   try {
-    const headers: Record<string, string> = {};
-    if (cookieHeader) headers['Cookie'] = cookieHeader;
-
     const res = await fetch(`${API_BASE_URL}/chapters/novel/${novelId}/chapter/${chapterNum}`, {
-      headers,
-      cache: 'no-store'
+      next: { revalidate: 604800 }
     });
 
     if (res.status === 403) {
@@ -124,9 +126,15 @@ export async function fetchChapterByNum(
     }
 
     if (!res.ok) return null;
-    return await res.json();
+    const data: ChapterItem = await res.json();
+    if (data?.is_locked) {
+      // Defensive guard: never cache/leak locked body in shared SSR output
+      const { content: _omitted, ...safeMeta } = data;
+      return safeMeta;
+    }
+    return data;
   } catch (err) {
     console.error(`SSR fetchChapterByNum error:`, err);
     return null;
   }
-}
+});

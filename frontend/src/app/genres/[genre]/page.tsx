@@ -2,6 +2,13 @@ import { Metadata } from 'next';
 import Link from 'next/link';
 import { fetchAllNovels } from '@/utils/ssrApi';
 
+export const revalidate = 3600; // 1 hour ISR
+export const dynamicParams = true;
+
+export function generateStaticParams() {
+  return []; // On-demand ISR
+}
+
 interface PageProps {
   params: Promise<{ genre: string }>;
 }
