@@ -30,6 +30,13 @@ export default function robots(): MetadataRoute.Robots {
     'Diffbot',
     'FacebookBot',
     'Meta-ExternalAgent',
+    'meta-externalagent',
+    'SemrushBot',
+    'AhrefsBot',
+    'MJ12bot',
+    'DotBot',
+    'DataForSeoBot',
+    'BLEXBot',
   ];
 
   return {
