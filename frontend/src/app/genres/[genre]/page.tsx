@@ -1,6 +1,7 @@
 import { Metadata } from 'next';
 import Link from 'next/link';
 import { fetchAllNovels } from '@/utils/ssrApi';
+import GenreNovelsClient, { GenreNovelCardItem } from '@/components/GenreNovelsClient';
 
 export const revalidate = 3600; // 1 hour ISR
 export const dynamicParams = true;
@@ -76,6 +77,16 @@ export default async function GenreCategoryPage({ params }: PageProps) {
     n.genres?.some(g => g.toLowerCase().replace(/[\s-]+/g, '') === normalizedSlug)
   );
 
+  const initialNovels: GenreNovelCardItem[] = novels.slice(0, 24).map((n) => ({
+    _id: n._id,
+    slug: n.slug,
+    title: n.title,
+    author: n.author,
+    cover_image: n.cover_image,
+    publishing_status: n.publishing_status,
+    rating: n.rating
+  }));
+
   const breadcrumbJsonLd = {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
@@ -114,11 +125,11 @@ export default async function GenreCategoryPage({ params }: PageProps) {
         <nav aria-label="Breadcrumb" style={{ marginBottom: '24px', fontSize: '13px', color: 'var(--text-muted)' }}>
           <ol style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', listStyle: 'none', padding: 0, margin: 0, gap: '8px' }}>
             <li>
-              <Link href="/" style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>Home</Link>
+              <Link href="/" prefetch={false} style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>Home</Link>
             </li>
             <li aria-hidden="true">&gt;</li>
             <li>
-              <Link href="/genres" style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>Genres</Link>
+              <Link href="/genres" prefetch={false} style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>Genres</Link>
             </li>
             <li aria-hidden="true">&gt;</li>
             <li style={{ color: 'var(--text-primary)', fontWeight: '600' }} aria-current="page">
@@ -143,119 +154,13 @@ export default async function GenreCategoryPage({ params }: PageProps) {
           </p>
         </header>
 
-        {/* Novels Grid */}
-        {novels.length > 0 ? (
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
-            gap: '18px',
-            rowGap: '26px'
-          }}>
-            {novels.map((novel) => {
-              const novelSlug = novel.slug || novel._id;
-              const isCompleted = (novel.publishing_status || 'completed').toLowerCase() === 'completed';
-
-              return (
-                <Link
-                  key={novel._id}
-                  href={`/novel/${novelSlug}`}
-                  style={{ textDecoration: 'none', color: 'inherit' }}
-                >
-                  <div style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '8px',
-                    cursor: 'pointer',
-                    transition: 'transform 0.2s'
-                  }}>
-                    {/* Cover Container */}
-                    <div style={{
-                      aspectRatio: '2/3',
-                      borderRadius: '14px',
-                      overflow: 'hidden',
-                      position: 'relative',
-                      background: 'var(--bg-card)',
-                      border: '1px solid var(--border)',
-                      boxShadow: 'var(--shadow-sm)'
-                    }}>
-                      <img
-                        src={novel.cover_image || '/images/logo-wordmark.png'}
-                        alt={`${novel.title} Cover`}
-                        loading="lazy"
-                        decoding="async"
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                      />
-                      <span style={{
-                        position: 'absolute',
-                        top: '8px',
-                        left: '8px',
-                        fontSize: '10px',
-                        fontWeight: '700',
-                        color: isCompleted ? '#0f766e' : '#047857',
-                        background: 'rgba(255, 255, 255, 0.92)',
-                        backdropFilter: 'blur(8px)',
-                        padding: '2px 8px',
-                        borderRadius: '6px'
-                      }}>
-                        {isCompleted ? 'Completed' : 'Ongoing'}
-                      </span>
-                    </div>
-
-                    {/* Novel Details */}
-                    <div>
-                      <h2 style={{
-                        fontSize: '14px',
-                        fontWeight: '700',
-                        color: 'var(--text-primary)',
-                        lineHeight: '1.35',
-                        marginBottom: '4px',
-                        display: '-webkit-box',
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: 'vertical',
-                        overflow: 'hidden'
-                      }}>
-                        {novel.title}
-                      </h2>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: 'var(--text-muted)' }}>
-                        <span>{novel.author || 'Korean Author'}</span>
-                        <span>★ {novel.rating ? novel.rating.toFixed(1) : '4.8'}</span>
-                      </div>
-                    </div>
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-        ) : (
-          <div style={{ textAlign: 'center', padding: '80px 20px', background: 'var(--bg-card)', borderRadius: '24px', border: '1px solid var(--border)' }}>
-            <h2 style={{ fontSize: '20px', fontWeight: '800', marginBottom: '8px', color: 'var(--text-primary)' }}>
-              No novels found in {cleanGenre} yet
-            </h2>
-            <p style={{ color: 'var(--text-secondary)', marginBottom: '24px' }}>
-              Check out other popular genres on SegyeNovels:
-            </p>
-            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
-              {['Regression', 'Romance', 'Fantasy', 'Action', 'Reincarnation'].map(g => (
-                <Link
-                  key={g}
-                  href={`/genres/${g.toLowerCase()}`}
-                  style={{
-                    padding: '8px 16px',
-                    borderRadius: '100px',
-                    background: 'var(--bg-secondary)',
-                    border: '1px solid var(--border)',
-                    color: 'var(--text-primary)',
-                    textDecoration: 'none',
-                    fontWeight: '600',
-                    fontSize: '13px'
-                  }}
-                >
-                  {g} Novels
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* Novels Grid (First 24 SSR for SEO + Client Load More) */}
+        <GenreNovelsClient
+          initialNovels={initialNovels}
+          totalCount={novels.length}
+          normalizedSlug={normalizedSlug}
+          cleanGenre={cleanGenre}
+        />
       </div>
     </div>
   );

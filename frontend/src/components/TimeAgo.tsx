@@ -9,13 +9,23 @@ interface TimeAgoProps {
   style?: React.CSSProperties;
 }
 
+const formatStaticUtcDate = (date: string | number | Date | undefined | null): string => {
+  if (!date) return 'Recently';
+  const d = new Date(date);
+  if (isNaN(d.getTime())) return 'Recently';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+};
+
 /**
  * Live-updating time-ago label.
  * Updates every 60 seconds so "2 hours ago" automatically becomes "3 hours ago", etc.
- * Server renders the initial value (via suppressHydrationWarning) so there's no flash.
+ * Server renders a deterministic UTC date (no Date.now() drift across ISR writes),
+ * and the client switches to live relative time immediately on mount.
  */
 export default function TimeAgo({ date, className, style }: TimeAgoProps) {
-  const [label, setLabel] = useState(() => formatTimeAgo(date));
+  const [label, setLabel] = useState(() =>
+    typeof window === 'undefined' ? formatStaticUtcDate(date) : formatTimeAgo(date)
+  );
 
   useEffect(() => {
     // Recalculate immediately on mount (client may differ from server by a few seconds)

@@ -26,7 +26,7 @@ export default function Footer() {
       }}>
         {/* Brand Column (Left) */}
         <div style={{ maxWidth: '320px' }}>
-          <Link href="/" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', textDecoration: 'none', marginBottom: '14px' }}>
+          <Link href="/" prefetch={false} style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', textDecoration: 'none', marginBottom: '14px' }}>
             <img 
               src="/images/logo-symbol.png" 
               alt="SegyeNovels Icon" 
@@ -80,8 +80,8 @@ export default function Footer() {
             About Us
           </h4>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <Link href="/about" style={linkStyle}>About Us</Link>
-            <Link href="/support" style={linkStyle}>Support Chat</Link>
+            <Link href="/about" prefetch={false} style={linkStyle}>About Us</Link>
+            <Link href="/support" prefetch={false} style={linkStyle}>Support Chat</Link>
           </div>
         </div>
 
@@ -102,8 +102,8 @@ export default function Footer() {
               </svg>
               <span>Discord Community</span>
             </a>
-            <Link href="/help" style={linkStyle}>Help Center</Link>
-            <Link href="/browse" style={linkStyle}>Browse Library</Link>
+            <Link href="/help" prefetch={false} style={linkStyle}>Help Center</Link>
+            <Link href="/browse" prefetch={false} style={linkStyle}>Browse Library</Link>
           </div>
         </div>
 
@@ -113,8 +113,8 @@ export default function Footer() {
             Legal
           </h4>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <Link href="/privacy-policy" style={linkStyle}>Privacy Policy</Link>
-            <Link href="/terms-of-service" style={linkStyle}>Terms of Service</Link>
+            <Link href="/privacy-policy" prefetch={false} style={linkStyle}>Privacy Policy</Link>
+            <Link href="/terms-of-service" prefetch={false} style={linkStyle}>Terms of Service</Link>
           </div>
         </div>
       </div>

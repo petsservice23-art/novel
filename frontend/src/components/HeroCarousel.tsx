@@ -4,7 +4,9 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { NovelItem } from '@/utils/ssrApi';
 
-export default function HeroCarousel({ novels }: { novels: NovelItem[] }) {
+export type HeroNovelItem = Pick<NovelItem, '_id' | 'slug' | 'title' | 'cover_image' | 'publishing_status' | 'genres' | 'total_chapters'>;
+
+export default function HeroCarousel({ novels }: { novels: HeroNovelItem[] }) {
   const [heroIndex, setHeroIndex] = useState(0);
 
   const heroList = novels.slice(0, 15);
@@ -83,7 +85,7 @@ export default function HeroCarousel({ novels }: { novels: NovelItem[] }) {
             alignItems: 'center',
             margin: '0 12px'
           }}>
-            <Link href={`/novel/${activeNovel.slug || activeNovel._id}`} style={{ textDecoration: 'none', color: 'inherit', width: '100%' }}>
+            <Link href={`/novel/${activeNovel.slug || activeNovel._id}`} prefetch={false} style={{ textDecoration: 'none', color: 'inherit', width: '100%' }}>
               <div style={{
                 width: '100%',
                 aspectRatio: '3/4',
@@ -160,7 +162,7 @@ export default function HeroCarousel({ novels }: { novels: NovelItem[] }) {
             </Link>
 
             <div style={{ textAlign: 'center', marginTop: '12px' }}>
-              <Link href={`/novel/${activeNovel.slug || activeNovel._id}`} style={{
+              <Link href={`/novel/${activeNovel.slug || activeNovel._id}`} prefetch={false} style={{
                 color: 'var(--text-primary)',
                 fontSize: '14px',
                 fontWeight: '700',

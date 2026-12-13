@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
@@ -10,13 +10,23 @@ import { API_BASE_URL, NovelItem, ChapterItem } from '@/utils/ssrApi';
 
 export default function NovelInteractiveClient({
   novel,
-  chapters
+  chapters: initialChapters,
+  totalChaptersCount,
+  lockedChaptersCount
 }: {
-  novel: NovelItem;
+  novel: Pick<NovelItem, '_id' | 'slug' | 'title' | 'total_chapters'>;
   chapters: ChapterItem[];
+  totalChaptersCount?: number;
+  lockedChaptersCount?: number;
 }) {
   const router = useRouter();
   const { user, fetchUser } = useAuth();
+
+  const expectedTotal = totalChaptersCount || novel.total_chapters || initialChapters.length;
+  const [chapters, setChapters] = useState<ChapterItem[]>(initialChapters);
+  const [hasLoadedAll, setHasLoadedAll] = useState<boolean>(initialChapters.length >= expectedTotal);
+  const [loadingChapters, setLoadingChapters] = useState<boolean>(false);
+  const fetchPromiseRef = useRef<Promise<ChapterItem[]> | null>(null);
 
   const [activeRange, setActiveRange] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
@@ -25,6 +35,37 @@ export default function NovelInteractiveClient({
   const [savingLibrary, setSavingLibrary] = useState(false);
   const [isDescExpanded, setIsDescExpanded] = useState(false);
   const [isUnlockingAll, setIsUnlockingAll] = useState(false);
+
+  const ensureAllChapters = async (): Promise<ChapterItem[]> => {
+    if (hasLoadedAll) return chapters;
+    if (fetchPromiseRef.current) return fetchPromiseRef.current;
+
+    setLoadingChapters(true);
+    const req = axios
+      .get(`${API_BASE_URL}/chapters/novel/${novel._id}`, { withCredentials: true })
+      .then((res) => {
+        const list: ChapterItem[] = Array.isArray(res.data) ? res.data : [];
+        const sorted = [...list].sort((a, b) => a.chapter_number - b.chapter_number);
+        setChapters(sorted);
+        setHasLoadedAll(true);
+        return sorted;
+      })
+      .catch(() => chapters)
+      .finally(() => {
+        setLoadingChapters(false);
+        fetchPromiseRef.current = null;
+      });
+
+    fetchPromiseRef.current = req;
+    return req;
+  };
+
+  // Load full chapter list for authenticated readers so Unlock All & unlocked status badges are exact
+  useEffect(() => {
+    if (user?._id && !hasLoadedAll) {
+      ensureAllChapters();
+    }
+  }, [user?._id]);
 
   const isInLibrary = user?.library?.some((item: any) => {
     if (typeof item === 'string') return item === novel._id || item === novel.slug;
@@ -63,9 +104,13 @@ export default function NovelInteractiveClient({
   };
 
   const freeCount = chapters.filter(c => c.tier === 'free' || (!c.is_locked && c.chapter_number <= 50)).length;
-  const lockedCount = chapters.length - freeCount;
+  const lockedCount = hasLoadedAll
+    ? chapters.length - freeCount
+    : (typeof lockedChaptersCount === 'number' ? lockedChaptersCount : Math.max(0, expectedTotal - freeCount));
   const lockedPaidChapters = chapters.filter(c => c.tier !== 'free' && c.chapter_number > 50);
-  const remainingLockedCount = lockedPaidChapters.filter(c => !isPaidChapterUnlockedByUser(c)).length;
+  const remainingLockedCount = hasLoadedAll
+    ? lockedPaidChapters.filter(c => !isPaidChapterUnlockedByUser(c)).length
+    : lockedCount;
 
   const handleUnlockAll = async () => {
     if (!user) {
@@ -100,25 +145,36 @@ export default function NovelInteractiveClient({
     }
   };
 
-  const sortedChapters = [...chapters].sort((a, b) => 
+  const baseChapters = hasLoadedAll
+    ? chapters
+    : chapters.filter((c) => c.chapter_number <= 50);
+  const latestExtraChapters = !hasLoadedAll
+    ? chapters.filter((c) => c.chapter_number > 50)
+    : [];
+
+  const sortedChapters = [...(hasLoadedAll ? chapters : (searchQuery.trim() ? chapters : baseChapters))].sort((a, b) =>
     sortAsc ? a.chapter_number - b.chapter_number : b.chapter_number - a.chapter_number
   );
 
-  const filteredChapters = sortedChapters.filter(c => 
-    c.title.toLowerCase().includes(searchQuery.toLowerCase()) || 
+  const filteredChapters = sortedChapters.filter(c =>
+    c.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
     c.chapter_number.toString().includes(searchQuery)
   );
 
   const chaptersPerPage = 50;
-  const numRanges = Math.ceil(filteredChapters.length / chaptersPerPage);
+  const effectiveTotal = hasLoadedAll ? filteredChapters.length : (searchQuery.trim() ? filteredChapters.length : expectedTotal);
+  const numRanges = Math.ceil(effectiveTotal / chaptersPerPage);
   const validActiveRange = activeRange >= numRanges && numRanges > 0 ? numRanges - 1 : activeRange;
-  const displayedChapters = filteredChapters.slice(validActiveRange * chaptersPerPage, (validActiveRange + 1) * chaptersPerPage);
+  const displayedChapters = hasLoadedAll || !sortAsc || searchQuery.trim()
+    ? filteredChapters.slice(validActiveRange * chaptersPerPage, (validActiveRange + 1) * chaptersPerPage)
+    : (validActiveRange === 0 ? filteredChapters.slice(0, chaptersPerPage) : []);
 
-  const handleJump = (e: React.FormEvent) => {
+  const handleJump = async (e: React.FormEvent) => {
     e.preventDefault();
     const num = parseInt(jumpToChapter, 10);
     if (isNaN(num)) return;
-    const exists = chapters.find(c => c.chapter_number === num);
+    const allList = hasLoadedAll ? chapters : await ensureAllChapters();
+    const exists = allList.find(c => c.chapter_number === num);
     if (exists) {
       router.push(`/novel/${novel.slug || novel._id}/chapter/${num}`);
     } else {
@@ -213,7 +269,7 @@ export default function NovelInteractiveClient({
             <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
           </svg>
           <h2 style={{ fontSize: '18px', fontWeight: '700', color: 'var(--text-primary)' }}>
-            Chapters <span style={{ color: 'var(--text-muted)', fontSize: '14px', fontWeight: '500' }}>({chapters.length})</span>
+            Chapters <span style={{ color: 'var(--text-muted)', fontSize: '14px', fontWeight: '500' }}>({hasLoadedAll ? chapters.length : expectedTotal})</span>
           </h2>
         </div>
         <span style={{ fontSize: '13px', fontWeight: '600', color: 'var(--gold)', display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -232,7 +288,12 @@ export default function NovelInteractiveClient({
             First
           </button>
           <button 
-            onClick={() => { setActiveRange(Math.max(0, numRanges - 1)); document.getElementById('chapters-section')?.scrollIntoView({ behavior: 'smooth' }); }}
+            onClick={() => {
+              const lastIdx = Math.max(0, numRanges - 1);
+              if (lastIdx > 0 && !hasLoadedAll) ensureAllChapters();
+              setActiveRange(lastIdx);
+              document.getElementById('chapters-section')?.scrollIntoView({ behavior: 'smooth' });
+            }}
             style={circleBtnStyle}
           >
             Last
@@ -244,7 +305,11 @@ export default function NovelInteractiveClient({
             type="text" 
             placeholder="Search chapters..."
             value={searchQuery}
-            onChange={(e) => { setSearchQuery(e.target.value); setActiveRange(0); }}
+            onChange={(e) => {
+              if (!hasLoadedAll) ensureAllChapters();
+              setSearchQuery(e.target.value);
+              setActiveRange(0);
+            }}
             style={inputStyle}
           />
         </div>
@@ -261,7 +326,10 @@ export default function NovelInteractiveClient({
         </form>
 
         <button 
-          onClick={() => setSortAsc(!sortAsc)} 
+          onClick={() => {
+            if (!hasLoadedAll) ensureAllChapters();
+            setSortAsc(!sortAsc);
+          }} 
           style={circleBtnStyle}
           title={sortAsc ? "Sort Descending" : "Sort Ascending"}
         >
@@ -274,12 +342,16 @@ export default function NovelInteractiveClient({
         <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '12px', marginBottom: '16px', maxWidth: '100%' }}>
           {Array.from({ length: numRanges }).map((_, idx) => {
             const start = idx * chaptersPerPage + 1;
-            const end = Math.min((idx + 1) * chaptersPerPage, filteredChapters.length);
+            const end = Math.min((idx + 1) * chaptersPerPage, effectiveTotal);
             const isActive = validActiveRange === idx;
             return (
               <button
                 key={idx}
-                onClick={() => { setActiveRange(idx); document.getElementById('chapters-section')?.scrollIntoView({ behavior: 'smooth' }); }}
+                onClick={() => {
+                  if (idx > 0 && !hasLoadedAll) ensureAllChapters();
+                  setActiveRange(idx);
+                  document.getElementById('chapters-section')?.scrollIntoView({ behavior: 'smooth' });
+                }}
                 style={{
                   padding: '7px 14px',
                   borderRadius: '100px',
@@ -301,13 +373,19 @@ export default function NovelInteractiveClient({
       )}
 
       {/* Chapter List Grid: Clean, high-legibility cards with direct SSR links */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '10px' }}>
-        {displayedChapters.map((ch) => {
-          const isUnlocked = !ch.is_locked || isPaidChapterUnlockedByUser(ch);
-          return (
-            <Link
-              key={ch.chapter_number}
-              href={`/novel/${novel.slug || novel._id}/chapter/${ch.chapter_number}`}
+      {loadingChapters && displayedChapters.length === 0 ? (
+        <div style={{ padding: '40px 16px', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '14px' }}>
+          Loading chapters...
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '10px' }}>
+          {displayedChapters.map((ch) => {
+            const isUnlocked = !ch.is_locked || isPaidChapterUnlockedByUser(ch);
+            return (
+              <Link
+                key={ch.chapter_number}
+                href={`/novel/${novel.slug || novel._id}/chapter/${ch.chapter_number}`}
+                prefetch={false}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -342,7 +420,66 @@ export default function NovelInteractiveClient({
             </Link>
           );
         })}
-      </div>
+        </div>
+      )}
+
+      {/* Latest Chapters + Show All trigger when not yet expanded */}
+      {!hasLoadedAll && !searchQuery.trim() && (
+        <div style={{ marginTop: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {latestExtraChapters.length > 0 && (
+            <div style={{ padding: '16px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '14px' }}>
+              <div style={{ fontSize: '12px', fontWeight: '700', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '10px' }}>
+                Latest Releases
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                {latestExtraChapters.map((ch) => (
+                  <Link
+                    key={`latest-${ch.chapter_number}`}
+                    href={`/novel/${novel.slug || novel._id}/chapter/${ch.chapter_number}`}
+                    prefetch={false}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '8px',
+                      background: 'var(--bg-secondary)',
+                      border: '1px solid var(--border)',
+                      color: 'var(--text-primary)',
+                      fontSize: '12px',
+                      fontWeight: '600',
+                      textDecoration: 'none'
+                    }}
+                  >
+                    Ch. {ch.chapter_number}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {expectedTotal > 50 && (
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <button
+                onClick={async () => {
+                  await ensureAllChapters();
+                  setActiveRange(1);
+                }}
+                disabled={loadingChapters}
+                style={{
+                  padding: '11px 24px',
+                  borderRadius: '100px',
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-card)',
+                  color: 'var(--text-primary)',
+                  fontSize: '13px',
+                  fontWeight: '700',
+                  cursor: loadingChapters ? 'wait' : 'pointer'
+                }}
+              >
+                {loadingChapters ? 'Loading chapters...' : `Show More Chapters (51 - ${Math.min(100, expectedTotal)})`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

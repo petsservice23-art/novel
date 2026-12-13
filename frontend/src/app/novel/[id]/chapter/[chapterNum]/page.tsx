@@ -102,7 +102,6 @@ export default async function ChapterReadingPage({ params }: PageProps) {
   const canonicalSlug = novel.slug || id;
   const isLocked = Boolean(chapter.is_locked);
   const rawContent = isLocked ? undefined : chapter.content;
-  const safeChapter = isLocked ? { ...chapter, content: undefined } : chapter;
 
   // Compute word count and estimated reading time (using backend metadata for locked chapters too)
   let wordCount = typeof chapter.wordCount === 'number' && chapter.wordCount > 0 ? chapter.wordCount : 0;
@@ -116,6 +115,24 @@ export default async function ChapterReadingPage({ params }: PageProps) {
   const readTime = typeof chapter.readTime === 'number' && chapter.readTime > 0
     ? chapter.readTime
     : Math.max(1, Math.ceil(wordCount / 200));
+
+  const slimNovel = {
+    _id: novel._id,
+    slug: novel.slug,
+    title: novel.title,
+    total_chapters: novel.total_chapters
+  };
+  const safeChapter = {
+    _id: chapter._id,
+    chapterId: chapter.chapterId,
+    chapter_number: chapter.chapter_number,
+    title: chapter.title,
+    content: isLocked ? undefined : rawContent,
+    price: chapter.price,
+    is_locked: chapter.is_locked,
+    wordCount,
+    readTime
+  };
 
   const totalChapters = novel.total_chapters || 0;
   const prevChapter = num > 1 ? num - 1 : null;
@@ -188,9 +205,9 @@ export default async function ChapterReadingPage({ params }: PageProps) {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
       />
 
-      {/* Interactive Reader Shell + Chapter Content (SSR HTML intact + reactive client unlock & tracking) */}
+      {/* Interactive Reader Shell + Chapter Content (SSR HTML intact with slim metadata props) */}
       <ChapterReaderClient
-        novel={novel}
+        novel={slimNovel}
         chapter={safeChapter}
         chapterNum={num}
         novelId={canonicalSlug}

@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   },
 };
 
-export const revalidate = 120; // ISR: revalidate every 2 minutes
+export const revalidate = 1800; // ISR: revalidate every 30 minutes
 
 const getCleanAuthor = (author?: string) => {
   if (!author) return 'Korean Author';
@@ -34,7 +34,7 @@ const NovelCard = ({ novel, badge }: { novel: NovelItem; badge?: string }) => {
     : (novel.updatedAt || novel.createdAt);
 
   return (
-    <Link href={`/novel/${novel.slug || novel._id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
+    <Link href={`/novel/${novel.slug || novel._id}`} prefetch={false} style={{ textDecoration: 'none', color: 'inherit' }}>
       <div 
         style={{ 
           display: 'flex',
@@ -130,13 +130,22 @@ const NovelCard = ({ novel, badge }: { novel: NovelItem; badge?: string }) => {
 };
 
 export default async function Home() {
-  const novels = await fetchAllNovels(120);
+  const novels = await fetchAllNovels(1800);
 
   // Data slices for sections
   const sortedByUpdated = [...novels].sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
   const newArrivals = sortedByUpdated.slice(0, 14);
   const recentlyUpdated = sortedByUpdated.slice(0, 14);
   const topRanked = [...novels].sort((a, b) => (b.views || 0) - (a.views || 0)).slice(0, 14);
+  const heroNovels = novels.slice(0, 15).map((n) => ({
+    _id: n._id,
+    slug: n.slug,
+    title: n.title,
+    cover_image: n.cover_image,
+    publishing_status: n.publishing_status,
+    genres: n.genres,
+    total_chapters: n.total_chapters
+  }));
 
   // Schema.org ItemList for Google rich results
   const itemListSchema = {
@@ -168,7 +177,7 @@ export default async function Home() {
       />
 
       {/* 1. HERO CAROUSEL */}
-      <HeroCarousel novels={novels.slice(0, 15)} />
+      <HeroCarousel novels={heroNovels} />
 
       {/* 2. NOVEL GRID SECTIONS (Raw SSR HTML for Googlebot) */}
       <div style={{ maxWidth: '1240px', margin: '0 auto', padding: '0 16px' }}>
@@ -181,7 +190,7 @@ export default async function Home() {
                 New Arrivals
               </h2>
             </div>
-            <Link href="/browse?sort=newest" style={{ color: 'var(--accent)', textDecoration: 'none', fontSize: '13px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '3px' }}>
+            <Link href="/browse?sort=newest" prefetch={false} style={{ color: 'var(--accent)', textDecoration: 'none', fontSize: '13px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '3px' }}>
               <span>View all</span>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
             </Link>
@@ -206,7 +215,7 @@ export default async function Home() {
                 Recently Updated
               </h2>
             </div>
-            <Link href="/browse?sort=updated" style={{ color: 'var(--accent)', textDecoration: 'none', fontSize: '13px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '3px' }}>
+            <Link href="/browse?sort=updated" prefetch={false} style={{ color: 'var(--accent)', textDecoration: 'none', fontSize: '13px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '3px' }}>
               <span>View all</span>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
             </Link>
@@ -231,7 +240,7 @@ export default async function Home() {
                 Top Ranked Novels
               </h2>
             </div>
-            <Link href="/browse?sort=popular" style={{ color: 'var(--accent)', textDecoration: 'none', fontSize: '13px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '3px' }}>
+            <Link href="/browse?sort=popular" prefetch={false} style={{ color: 'var(--accent)', textDecoration: 'none', fontSize: '13px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '3px' }}>
               <span>View all</span>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
             </Link>

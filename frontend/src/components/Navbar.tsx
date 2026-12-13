@@ -106,7 +106,7 @@ export default function Navbar() {
       }}>
         {/* Left Side: Brand Logo */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '28px' }}>
-          <Link href="/" style={{
+          <Link href="/" prefetch={false} style={{
             display: 'flex',
             alignItems: 'center',
             gap: '10px',
@@ -146,7 +146,7 @@ export default function Navbar() {
         {/* Right Side: Search, Theme Toggle, Profile / Auth */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           {/* Desktop Search Bar */}
-          <Link href="/search" className="desktop-only" style={{
+          <Link href="/search" prefetch={false} className="desktop-only" style={{
             alignItems: 'center',
             gap: '10px',
             background: 'var(--accent-soft)',
@@ -180,7 +180,7 @@ export default function Navbar() {
           </Link>
 
           {/* Mobile Search Icon Button */}
-          <Link href="/search" className="mobile-only" style={{
+          <Link href="/search" prefetch={false} className="mobile-only" style={{
             width: '36px',
             height: '36px',
             borderRadius: '50%',
@@ -422,7 +422,7 @@ export default function Navbar() {
             </div>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Link href="/login" style={{
+              <Link href="/login" prefetch={false} style={{
                 color: 'var(--text-secondary)',
                 textDecoration: 'none',
                 fontSize: '14px',
@@ -432,7 +432,7 @@ export default function Navbar() {
                 transition: 'color 0.15s'
               }}>Sign In</Link>
 
-              <Link href="/register" style={{
+              <Link href="/register" prefetch={false} style={{
                 background: 'var(--accent-gradient)',
                 color: '#fff',
                 textDecoration: 'none',
@@ -453,7 +453,7 @@ export default function Navbar() {
 
 function NavLink({ href, label, highlight }: { href: string; label: string; highlight?: boolean }) {
   return (
-    <Link href={href} style={{
+    <Link href={href} prefetch={false} style={{
       color: highlight ? 'var(--accent)' : 'var(--text-secondary)',
       textDecoration: 'none',
       fontSize: '14px',
@@ -478,7 +478,7 @@ function NavLink({ href, label, highlight }: { href: string; label: string; high
 
 function MenuItem({ icon, label, href, onClick, highlight }: { icon: React.ReactNode; label: string; href: string; onClick: () => void; highlight?: boolean }) {
   return (
-    <Link href={href} onClick={onClick} style={{
+    <Link href={href} prefetch={false} onClick={onClick} style={{
       display: 'flex',
       alignItems: 'center',
       gap: '12px',

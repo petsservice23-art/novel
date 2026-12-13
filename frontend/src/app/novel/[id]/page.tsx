@@ -86,7 +86,35 @@ export default async function NovelDetailPage({ params }: PageProps) {
 
   const canonicalSlug = novel.slug || id;
   const isCompleted = (novel.publishing_status || 'completed').toLowerCase() === 'completed';
-  const freeChaptersCount = chapters.filter(c => c.tier === 'free' || (!c.is_locked && c.chapter_number <= 50)).length;
+  const sortedChapters = [...chapters].sort((a, b) => a.chapter_number - b.chapter_number);
+  const totalChaptersCount = sortedChapters.length || novel.total_chapters || 0;
+  const freeChaptersCount = sortedChapters.filter(c => c.tier === 'free' || (!c.is_locked && c.chapter_number <= 50)).length;
+  const lockedPaidCount = sortedChapters.filter(c => c.tier !== 'free' && c.chapter_number > 50).length;
+
+  // Slim initial chapter list: first 50 + latest 5 for SEO without shipping thousands of chapter rows in RSC JSON
+  const firstBatch = sortedChapters.slice(0, 50);
+  const lastBatch = sortedChapters.length > 50 ? sortedChapters.slice(-5) : [];
+  const seenChNums = new Set<number>();
+  const initialChapters = [...firstBatch, ...lastBatch]
+    .filter((c) => {
+      if (seenChNums.has(c.chapter_number)) return false;
+      seenChNums.add(c.chapter_number);
+      return true;
+    })
+    .map((c) => ({
+      _id: c._id,
+      chapter_number: c.chapter_number,
+      title: c.title,
+      is_locked: Boolean(c.is_locked),
+      tier: c.tier
+    }));
+
+  const slimNovel = {
+    _id: novel._id,
+    slug: novel.slug,
+    title: novel.title,
+    total_chapters: totalChaptersCount
+  };
 
   // Find 6 similar/recommended novels from the same genres
   const relatedNovels = allNovels
@@ -279,6 +307,7 @@ export default async function NovelDetailPage({ params }: PageProps) {
               <Link 
                 key={g} 
                 href={`/genres/${encodeURIComponent(genreSlug)}`}
+                prefetch={false}
                 style={{ textDecoration: 'none' }}
               >
                 <span style={tagStyle}>
@@ -291,7 +320,7 @@ export default async function NovelDetailPage({ params }: PageProps) {
 
         {/* Primary Call to Action */}
         <div style={{ marginBottom: '36px', display: 'flex', gap: '14px', flexWrap: 'wrap', justifyContent: 'center' }}>
-          <Link href={`/novel/${canonicalSlug}/chapter/1`} style={{ textDecoration: 'none' }}>
+          <Link href={`/novel/${canonicalSlug}/chapter/1`} prefetch={false} style={{ textDecoration: 'none' }}>
             <button style={{
               background: 'linear-gradient(135deg, var(--accent), #e11d48)',
               color: '#fff',
@@ -324,7 +353,12 @@ export default async function NovelDetailPage({ params }: PageProps) {
 
         {/* Interactive Chapters Client with Search, Range Tabs, Library & Unlock-All */}
         <section style={{ width: '100%' }}>
-          <NovelInteractiveClient novel={novel} chapters={chapters} />
+          <NovelInteractiveClient
+            novel={slimNovel}
+            chapters={initialChapters}
+            totalChaptersCount={totalChaptersCount}
+            lockedChaptersCount={lockedPaidCount}
+          />
         </section>
 
         {/* Recommended / Similar Novels (Internal link SEO & Retention) */}
@@ -334,7 +368,7 @@ export default async function NovelDetailPage({ params }: PageProps) {
               <h2 id="related-heading" style={{ fontSize: '20px', fontWeight: '800', color: 'var(--text-primary)' }}>
                 Readers Also Enjoyed
               </h2>
-              <Link href="/browse" style={{ fontSize: '13px', color: 'var(--accent)', textDecoration: 'none', fontWeight: '600' }}>
+              <Link href="/browse" prefetch={false} style={{ fontSize: '13px', color: 'var(--accent)', textDecoration: 'none', fontWeight: '600' }}>
                 Browse All Novels →
               </Link>
             </div>
@@ -350,6 +384,7 @@ export default async function NovelDetailPage({ params }: PageProps) {
                   <Link
                     key={rel._id}
                     href={`/novel/${relSlug}`}
+                    prefetch={false}
                     style={{
                       display: 'flex',
                       flexDirection: 'column',

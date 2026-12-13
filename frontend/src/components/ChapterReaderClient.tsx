@@ -9,7 +9,7 @@ import { toast } from 'react-hot-toast';
 import { API_BASE_URL, NovelItem, ChapterItem } from '@/utils/ssrApi';
 
 interface ChapterReaderClientProps {
-  novel: NovelItem;
+  novel: Pick<NovelItem, '_id' | 'slug' | 'title' | 'total_chapters'>;
   chapter: ChapterItem;
   chapterNum: number;
   novelId: string;
@@ -160,9 +160,12 @@ export default function ChapterReaderClient({
         setIsPaused(true);
       }
     } else {
+      const domArticleText = typeof document !== 'undefined'
+        ? (document.querySelector('article.chapter-content-body')?.textContent || '')
+        : '';
       const textToRead = Array.isArray(chapter.content)
         ? chapter.content.join('. ')
-        : stripHtml(typeof chapter.content === 'string' ? chapter.content : '');
+        : (stripHtml(typeof chapter.content === 'string' ? chapter.content : '') || domArticleText);
 
       if (!textToRead.trim()) {
         toast.error('No chapter text available to read.');
@@ -289,6 +292,7 @@ export default function ChapterReaderClient({
       }}>
         <Link
           href={`/novel/${novelId}`}
+          prefetch={false}
           style={{ color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '8px', textDecoration: 'none' }}
           aria-label="Back to Novel Overview"
         >
@@ -378,9 +382,9 @@ export default function ChapterReaderClient({
       <main style={{ maxWidth: '740px', margin: '36px auto 0', padding: '0 24px' }}>
         {/* Semantic Breadcrumbs */}
         <nav aria-label="Breadcrumb" style={{ marginBottom: '24px', fontSize: '13px', color: 'var(--text-muted)', fontFamily: 'Inter, system-ui, sans-serif' }}>
-          <Link href="/" style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>Home</Link>
+          <Link href="/" prefetch={false} style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>Home</Link>
           <span style={{ margin: '0 8px' }}>&gt;</span>
-          <Link href={`/novel/${novelId}`} style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>{novel.title}</Link>
+          <Link href={`/novel/${novelId}`} prefetch={false} style={{ color: 'var(--text-secondary)', textDecoration: 'none' }}>{novel.title}</Link>
           <span style={{ margin: '0 8px' }}>&gt;</span>
           <span style={{ color: 'var(--text-primary)', fontWeight: '600' }}>Chapter {chapterNum}</span>
         </nav>
@@ -506,6 +510,7 @@ export default function ChapterReaderClient({
                 {prevChapter && (
                   <Link
                     href={`/novel/${novelId}/chapter/${prevChapter}`}
+                    prefetch={false}
                     style={{
                       padding: '12px 24px',
                       borderRadius: '100px',
@@ -523,6 +528,7 @@ export default function ChapterReaderClient({
                 {nextChapter ? (
                   <Link
                     href={`/novel/${novelId}/chapter/${nextChapter}`}
+                    prefetch={false}
                     style={{
                       padding: '12px 28px',
                       borderRadius: '100px',
@@ -540,6 +546,7 @@ export default function ChapterReaderClient({
                 ) : (
                   <Link
                     href={`/novel/${novelId}`}
+                    prefetch={false}
                     style={{
                       padding: '12px 24px',
                       borderRadius: '100px',
@@ -569,6 +576,7 @@ export default function ChapterReaderClient({
         {prevChapter ? (
           <Link
             href={`/novel/${novelId}/chapter/${prevChapter}`}
+            prefetch={false}
             style={{ color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: '4px', textDecoration: 'none', fontSize: '14px', fontWeight: '600' }}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6"/></svg>
@@ -583,6 +591,7 @@ export default function ChapterReaderClient({
 
         <Link
           href={`/novel/${novelId}`}
+          prefetch={false}
           style={{ color: 'var(--text-primary)', fontSize: '13px', fontWeight: '600', textDecoration: 'none' }}
         >
           Ch. {chapterNum} {totalChapters ? `/ ${totalChapters}` : ''}
@@ -591,6 +600,7 @@ export default function ChapterReaderClient({
         {nextChapter ? (
           <Link
             href={`/novel/${novelId}/chapter/${nextChapter}`}
+            prefetch={false}
             style={{ color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: '4px', textDecoration: 'none', fontSize: '14px', fontWeight: '600' }}
           >
             <span>Next</span>
