@@ -33,10 +33,56 @@ export default function CoinsPage() {
         setPayment('Razorpay');
       } else {
         setCurrency('USD');
-        setPayment('Razorpay');
+        setPayment('PayPal');
       }
     } catch (e) {
       console.error('Error auto-detecting region:', e);
+    }
+  }, []);
+
+  // Capture PayPal return (?paypal=success&token=ORDER_ID or ?paypal=cancel)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const paypalState = params.get('paypal');
+    const token = params.get('token');
+
+    if (!paypalState) return;
+
+    if (paypalState === 'cancel') {
+      toast('PayPal payment cancelled', { icon: 'ℹ️' });
+      window.history.replaceState({}, '', '/coins');
+      return;
+    }
+
+    if (paypalState === 'success' && token) {
+      let cancelled = false;
+      setBuying('Verifying');
+      const captureOrder = async () => {
+        try {
+          const verifyRes = await axios.post('/api/payments/verify-paypal', {
+            orderId: token,
+            userId: user?._id
+          });
+          if (!cancelled && verifyRes.data?.success) {
+            toast.success(verifyRes.data.message || 'Successfully purchased coins!');
+            await fetchUser();
+          } else if (!cancelled) {
+            toast.error(verifyRes.data?.message || 'PayPal verification failed.');
+          }
+        } catch (err: any) {
+          if (!cancelled) {
+            toast.error(err.response?.data?.message || 'Error capturing PayPal payment.');
+          }
+        } finally {
+          if (!cancelled) {
+            setBuying(null);
+            window.history.replaceState({}, '', '/coins');
+          }
+        }
+      };
+      captureOrder();
+      return () => { cancelled = true; };
     }
   }, []);
 
@@ -66,7 +112,11 @@ export default function CoinsPage() {
         packageName: pkgName,
         paymentMethod: payment.toLowerCase(),
         currency: currency,
-        userId: user?._id
+        userId: user?._id,
+        ...(payment === 'PayPal' && typeof window !== 'undefined' ? {
+          returnUrl: `${window.location.origin}/coins?paypal=success`,
+          cancelUrl: `${window.location.origin}/coins?paypal=cancel`
+        } : {})
       });
 
       const { provider, paymentData, transactionId, razorpayKeyId } = res.data;
@@ -135,9 +185,8 @@ export default function CoinsPage() {
 
       } else if (provider === 'paypal') {
         const approvalUrl = paymentData.approvalUrl || `https://www.paypal.com/checkoutnow?token=${paymentData.orderId}`;
-        window.open(approvalUrl, 'PayPal Payment', 'width=580,height=700,status=no,toolbar=no,menubar=no');
-        toast.success('PayPal checkout opened in new window');
-        setBuying(null);
+        toast.loading('Redirecting to PayPal checkout...');
+        window.location.href = approvalUrl;
       } else {
         toast.success('Payment initiated');
         setBuying(null);
@@ -165,11 +214,11 @@ export default function CoinsPage() {
     },
     {
       q: 'What payment methods are accepted?',
-      a: "India: UPI (GPay, PhonePe, Paytm), cards, net banking and wallets in INR via Razorpay. International: PayPal and global cards in USD via Razorpay's secure checkout."
+      a: "It depends on your currency. India & South Asia: UPI, cards, net banking and wallets via Razorpay's secure checkout. Everywhere else: cards and PayPal balance via PayPal."
     },
     {
       q: 'Is my payment secure?',
-      a: 'Yes. All payments are handled by Razorpay (with PayPal support for USD) using 256-bit SSL encryption. We never store your card details.'
+      a: 'Yes. Payments are handled by Razorpay or PayPal with 256-bit SSL encryption. We never store your card details.'
     },
     {
       q: 'Can I get a refund?',
@@ -268,7 +317,7 @@ export default function CoinsPage() {
                 type="button"
                 onClick={() => {
                   setCurrency('USD');
-                  setPayment('Razorpay');
+                  setPayment('PayPal');
                 }}
                 style={currency === 'USD' ? activeToggleStyle : inactiveToggleStyle}
               >
@@ -277,7 +326,7 @@ export default function CoinsPage() {
             </div>
           </div>
 
-          {/* Payment Method Toggle (Both INR & USD via Razorpay Checkout) */}
+          {/* Payment Method Toggle (Auto-locked to corresponding provider) */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               PAYMENT:
@@ -289,7 +338,7 @@ export default function CoinsPage() {
                   setCurrency('INR');
                   setPayment('Razorpay');
                 }}
-                style={currency === 'INR' ? activeToggleStyle : inactiveToggleStyle}
+                style={payment === 'Razorpay' ? activeToggleStyle : inactiveToggleStyle}
               >
                 <span>⚡</span> Razorpay (UPI / Cards)
               </button>
@@ -297,11 +346,11 @@ export default function CoinsPage() {
                 type="button"
                 onClick={() => {
                   setCurrency('USD');
-                  setPayment('Razorpay');
+                  setPayment('PayPal');
                 }}
-                style={currency === 'USD' ? activeToggleStyle : inactiveToggleStyle}
+                style={payment === 'PayPal' ? activeToggleStyle : inactiveToggleStyle}
               >
-                <span>💳</span> PayPal / Global (USD)
+                <span>💳</span> PayPal (Cards / PayPal)
               </button>
             </div>
           </div>
@@ -325,7 +374,7 @@ export default function CoinsPage() {
           <span>
             {currency === 'INR' 
               ? 'Secure checkout via Razorpay — UPI (GPay, PhonePe, Paytm), NetBanking, and all major Credit/Debit Cards supported.'
-              : 'Secure international checkout via Razorpay — PayPal and International Credit/Debit Cards supported in USD.'}
+              : 'Secure checkout via PayPal — International Credit/Debit Cards and PayPal account supported.'}
           </span>
         </div>
 

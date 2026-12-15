@@ -61,25 +61,34 @@ const getPayPalAccessToken = async () => {
   return data.access_token;
 };
 
-const createPayPalOrder = async (amount, currencyCode, description) => {
+const createPayPalOrder = async (amount, currencyCode, description, returnUrl, cancelUrl) => {
   const accessToken = await getPayPalAccessToken();
   const baseUrl = getPayPalBaseUrl();
+  const bodyPayload = {
+    intent: 'CAPTURE',
+    purchase_units: [{
+      amount: {
+        currency_code: currencyCode,
+        value: amount.toFixed(2)
+      },
+      description
+    }],
+    application_context: {
+      brand_name: 'SegyeNovels',
+      landing_page: 'NO_PREFERENCE',
+      user_action: 'PAY_NOW',
+      ...(returnUrl ? { return_url: returnUrl } : {}),
+      ...(cancelUrl ? { cancel_url: cancelUrl } : {})
+    }
+  };
+
   const response = await fetch(`${baseUrl}/v2/checkout/orders`, {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${accessToken}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({
-      intent: 'CAPTURE',
-      purchase_units: [{
-        amount: {
-          currency_code: currencyCode,
-          value: amount.toFixed(2)
-        },
-        description
-      }]
-    })
+    body: JSON.stringify(bodyPayload)
   });
 
   if (!response.ok) {
@@ -120,7 +129,7 @@ const capturePayPalOrder = async (orderId) => {
 // @route   POST /api/payments/create OR /api/create-order
 // @access  Private / Public (supports both authenticated coin purchases and standard direct orders)
 const createPayment = async (req, res) => {
-  const { packageName, paymentMethod = 'razorpay', currency = 'INR', amount: directAmountPaise, receipt, userId: clientUserId } = req.body;
+  const { packageName, paymentMethod = 'razorpay', currency = 'INR', amount: directAmountPaise, receipt, userId: clientUserId, returnUrl, cancelUrl } = req.body;
   let user = req.user;
 
   // Fallback: If req.user is missing from cookie, try finding by clientUserId
@@ -188,7 +197,14 @@ const createPayment = async (req, res) => {
       paymentData.currency = order.currency;
       payment_id = order.id;
     } else if (paymentMethod === 'paypal') {
-      const order = await createPayPalOrder(amountStandard, resolvedCurrency, `${packageName || 'Coins'} Package`);
+      const siteOrigin = process.env.FRONTEND_URL || 'https://www.segyenovels.space';
+      const order = await createPayPalOrder(
+        amountStandard,
+        resolvedCurrency,
+        `${packageName || 'Coins'} Package`,
+        returnUrl || `${siteOrigin}/coins?paypal=success`,
+        cancelUrl || `${siteOrigin}/coins?paypal=cancel`
+      );
       paymentData.orderId = order.id;
       const approveLink = order.links && order.links.find(l => l.rel === 'approve');
       paymentData.approvalUrl = approveLink ? approveLink.href : `https://www.paypal.com/checkoutnow?token=${order.id}`;
@@ -361,19 +377,50 @@ const verifyPayPal = async (req, res) => {
   }
 
   try {
+    let transaction = null;
+    if (transactionId) {
+      transaction = await Transaction.findById(transactionId);
+    }
+    if (!transaction) {
+      transaction = await Transaction.findOne({ payment_id: orderId });
+    }
+
+    // Prevent double-crediting if user reloads the return URL
+    if (transaction && transaction.status === 'success') {
+      const existingUser = transaction.user_id ? await User.findById(transaction.user_id) : null;
+      return res.json({
+        success: true,
+        alreadyProcessed: true,
+        message: 'PayPal payment already captured!',
+        coins: existingUser?.coins || 0,
+        transactionId: transaction._id
+      });
+    }
+
     const captureData = await capturePayPalOrder(orderId);
     
     if (captureData.status === 'COMPLETED') {
-      let transaction = null;
-      if (transactionId) {
-        transaction = await Transaction.findById(transactionId);
-      }
-      if (!transaction) {
-        transaction = await Transaction.findOne({ payment_id: orderId });
-      }
-
       const targetUserId = transaction?.user_id || req.user?._id || clientUserId;
-      let coinsToAward = transaction?.coins_awarded || 450; // default Starter
+      const coinsToAward = transaction?.coins_awarded || 450;
+
+      // Atomically claim the pending transaction so concurrent requests cannot double-credit
+      if (transaction) {
+        const claimed = await Transaction.findOneAndUpdate(
+          { _id: transaction._id, status: { $ne: 'success' } },
+          { $set: { status: 'success' } },
+          { new: true }
+        );
+        if (!claimed) {
+          const existingUser = targetUserId ? await User.findById(targetUserId) : null;
+          return res.json({
+            success: true,
+            alreadyProcessed: true,
+            message: 'PayPal payment already captured!',
+            coins: existingUser?.coins || 0,
+            transactionId: transaction._id
+          });
+        }
+      }
 
       let updatedCoins = 0;
       if (targetUserId) {
@@ -386,7 +433,7 @@ const verifyPayPal = async (req, res) => {
           if (!transaction) {
             transaction = await Transaction.create({
               user_id: user._id,
-              amount: captureData.purchase_units?.[0]?.amount?.value || 9.99,
+              amount: Number(captureData.purchase_units?.[0]?.payments?.captures?.[0]?.amount?.value || captureData.purchase_units?.[0]?.amount?.value || 4.99),
               coins_awarded: coinsToAward,
               type: 'coins',
               payment_provider: 'paypal',
@@ -394,9 +441,6 @@ const verifyPayPal = async (req, res) => {
               status: 'success',
               payment_id: orderId
             });
-          } else {
-            transaction.status = 'success';
-            await transaction.save();
           }
 
           return res.json({ 
@@ -408,15 +452,10 @@ const verifyPayPal = async (req, res) => {
         }
       }
 
-      if (transaction) {
-        transaction.status = 'success';
-        await transaction.save();
-      }
-
       return res.json({ success: true, message: 'PayPal payment captured successfully', coins: updatedCoins });
     } else {
-      if (transactionId) {
-        await Transaction.findByIdAndUpdate(transactionId, { status: 'failed' });
+      if (transaction) {
+        await Transaction.findByIdAndUpdate(transaction._id, { status: 'failed' });
       }
       return res.status(400).json({ success: false, message: 'PayPal payment was not completed' });
     }

@@ -30,7 +30,7 @@ router.post('/create', optionalProtect, createPayment);
 router.post('/create-order', optionalProtect, createPayment);
 router.post('/verify-razorpay', optionalProtect, verifyRazorpay);
 router.post('/verify-payment', optionalProtect, verifyRazorpay);
-router.post('/verify-paypal', protect, verifyPayPal);
+router.post('/verify-paypal', optionalProtect, verifyPayPal);
 router.post('/mock-buy', protect, mockBuyCoins);
 
 module.exports = router;
