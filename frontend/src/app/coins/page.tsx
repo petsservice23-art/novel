@@ -33,7 +33,7 @@ export default function CoinsPage() {
         setPayment('Razorpay');
       } else {
         setCurrency('USD');
-        setPayment('PayPal');
+        setPayment('Razorpay');
       }
     } catch (e) {
       console.error('Error auto-detecting region:', e);
@@ -165,11 +165,11 @@ export default function CoinsPage() {
     },
     {
       q: 'What payment methods are accepted?',
-      a: "It depends on your currency. India & South Asia: UPI, cards, net banking and wallets via Razorpay's secure checkout. Everywhere else: cards and PayPal balance via PayPal."
+      a: "India: UPI (GPay, PhonePe, Paytm), cards, net banking and wallets in INR via Razorpay. International: PayPal and global cards in USD via Razorpay's secure checkout."
     },
     {
       q: 'Is my payment secure?',
-      a: 'Yes. Payments are handled by Razorpay or PayPal with 256-bit SSL encryption. We never store your card details.'
+      a: 'Yes. All payments are handled by Razorpay (with PayPal support for USD) using 256-bit SSL encryption. We never store your card details.'
     },
     {
       q: 'Can I get a refund?',
@@ -268,7 +268,7 @@ export default function CoinsPage() {
                 type="button"
                 onClick={() => {
                   setCurrency('USD');
-                  setPayment('PayPal');
+                  setPayment('Razorpay');
                 }}
                 style={currency === 'USD' ? activeToggleStyle : inactiveToggleStyle}
               >
@@ -277,7 +277,7 @@ export default function CoinsPage() {
             </div>
           </div>
 
-          {/* Payment Method Toggle (Auto-locked to corresponding provider) */}
+          {/* Payment Method Toggle (Both INR & USD via Razorpay Checkout) */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               PAYMENT:
@@ -289,7 +289,7 @@ export default function CoinsPage() {
                   setCurrency('INR');
                   setPayment('Razorpay');
                 }}
-                style={payment === 'Razorpay' ? activeToggleStyle : inactiveToggleStyle}
+                style={currency === 'INR' ? activeToggleStyle : inactiveToggleStyle}
               >
                 <span>⚡</span> Razorpay (UPI / Cards)
               </button>
@@ -297,11 +297,11 @@ export default function CoinsPage() {
                 type="button"
                 onClick={() => {
                   setCurrency('USD');
-                  setPayment('PayPal');
+                  setPayment('Razorpay');
                 }}
-                style={payment === 'PayPal' ? activeToggleStyle : inactiveToggleStyle}
+                style={currency === 'USD' ? activeToggleStyle : inactiveToggleStyle}
               >
-                <span>💳</span> PayPal (Cards / PayPal)
+                <span>💳</span> PayPal / Global (USD)
               </button>
             </div>
           </div>
@@ -325,7 +325,7 @@ export default function CoinsPage() {
           <span>
             {currency === 'INR' 
               ? 'Secure checkout via Razorpay — UPI (GPay, PhonePe, Paytm), NetBanking, and all major Credit/Debit Cards supported.'
-              : 'Secure checkout via PayPal — International Credit/Debit Cards and PayPal account supported.'}
+              : 'Secure international checkout via Razorpay — PayPal and International Credit/Debit Cards supported in USD.'}
           </span>
         </div>
 
