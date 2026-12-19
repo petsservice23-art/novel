@@ -367,10 +367,13 @@ exports.saveParsedBook = async (req, res) => {
       );
     }
 
-    // 3. Insert Chapter records (first 50 free, rest coin)
+    // 3. Insert Chapter records (respecting custom freeChaptersCount, default 50)
+    const parsedFreeLimit = Number(req.body.freeChaptersCount);
+    const freeLimit = !isNaN(parsedFreeLimit) && parsedFreeLimit >= 0 ? Math.floor(parsedFreeLimit) : 50;
+
     const chaptersToInsert = chaptersData.map((ch, idx) => {
       const chNum = ch.chapter_number || (idx + 1);
-      const isFree = chNum <= 50;
+      const isFree = chNum <= freeLimit;
       const r2Key = r2Keys[idx];
 
       return {

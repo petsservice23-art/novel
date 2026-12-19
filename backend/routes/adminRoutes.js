@@ -5,7 +5,7 @@ const Chapter = require('../models/Chapter');
 const Novel = require('../models/Novel');
 const adminController = require('../controllers/adminController');
 const { uploadChapterContent, deleteR2Object } = require('../utils/r2Service');
-const { resequenceNovelChapters } = require('../utils/chapterSequence');
+const { resequenceNovelChapters, makeChapterSlot, syncChapterTitleNumber } = require('../utils/chapterSequence');
 const { cleanChapterContent } = require('../utils/textCleaner');
 const router = express.Router();
 
@@ -164,17 +164,22 @@ router.put('/novel/:id/bulk-lock', async (req, res) => {
   }
 });
 
-// Route 1.5: Create a Single New Chapter
+// Route 1.5: Create a Single New Chapter (supports top, in-between, or last insertion + auto-resequencing)
 router.post('/chapter', async (req, res) => {
   try {
-    const { novel_id, title, content, chapter_number, tier } = req.body;
+    const { novel_id, title, content, chapter_number, tier, syncTitles = true } = req.body;
     const cleanedContent = content !== undefined ? cleanChapterContent(content).content : content;
     const isLocked = tier === 'coin' || tier === 'paid';
-    
+
+    const { insertNum, shiftedCount } = await makeChapterSlot(novel_id, chapter_number, { syncTitles: Boolean(syncTitles) });
+    const resolvedTitle = title && title.trim()
+      ? (syncTitles ? syncChapterTitleNumber(title, insertNum) : title.trim())
+      : `Chapter ${insertNum}`;
+
     let r2_key = null;
     if (cleanedContent) {
       try {
-        r2_key = await uploadChapterContent(novel_id, chapter_number, cleanedContent);
+        r2_key = await uploadChapterContent(novel_id, insertNum, cleanedContent);
       } catch (e) {
         console.error('R2 upload failed during chapter create:', e.message);
       }
@@ -182,28 +187,36 @@ router.post('/chapter', async (req, res) => {
 
     const newChapter = new Chapter({
       novel_id,
-      title,
+      title: resolvedTitle,
       content: r2_key ? null : cleanedContent,
       r2_key,
-      chapter_number,
+      chapter_number: insertNum,
       tier: tier || 'free',
       is_locked: isLocked,
       price: isLocked ? 10 : 0
     });
     await newChapter.save();
 
-    // Automatically recalculate and update novel total_chapters and touch updatedAt
-    const latestChapter = await Chapter.find({ novel_id }).sort({ chapter_number: -1 }).limit(1);
-    const maxChNum = latestChapter.length > 0 ? latestChapter[0].chapter_number : chapter_number;
-    const countTotal = await Chapter.countDocuments({ novel_id });
-    const realTotal = Math.max(maxChNum, countTotal);
+    const updatedChapters = await Chapter.find({ novel_id })
+      .sort({ chapter_number: 1, _id: 1 })
+      .select('_id novel_id chapter_number title tier is_locked price')
+      .lean();
+    const realTotal = updatedChapters.length;
 
     await Novel.findByIdAndUpdate(novel_id, {
       total_chapters: realTotal,
       updatedAt: new Date()
     });
 
-    res.json({ message: 'Chapter created successfully', chapter: newChapter, total_chapters: realTotal });
+    res.json({
+      message: shiftedCount > 0
+        ? `Chapter ${insertNum} inserted and ${shiftedCount} subsequent chapters resequenced`
+        : 'Chapter created successfully',
+      chapter: newChapter,
+      chapters: updatedChapters,
+      total_chapters: realTotal,
+      shiftedCount
+    });
   } catch (error) {
     console.error("Error creating chapter:", error);
     res.status(500).json({ message: 'Server error' });

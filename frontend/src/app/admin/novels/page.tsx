@@ -5,6 +5,16 @@ import axios from 'axios';
 import { toast } from 'react-hot-toast';
 import Link from 'next/link';
 
+const syncChapterTitleNumber = (title: string, newNum: number): string => {
+  if (!title || typeof title !== 'string') return `Chapter ${newNum}`;
+  const trimmed = title.trim();
+  const match = trimmed.match(/^(?:Chapter|Ch\.?)\s+\d+(.*)$/i);
+  if (match) {
+    return `Chapter ${newNum}${match[1] || ''}`;
+  }
+  return trimmed;
+};
+
 export default function ManageNovels() {
   const [novels, setNovels] = useState<any[]>([]);
   const [chapters, setChapters] = useState<any[]>([]);
@@ -150,12 +160,19 @@ export default function ManageNovels() {
       const res = await axios.delete(`${API_URL}/admin/chapter/${chapterToDelete._id}`);
       toast.success(res.data.message || `Chapter ${chapterToDelete.chapter_number} deleted!`);
 
-      // Remove deleted chapter and resequence remaining chapters immediately in UI
+      // Remove deleted chapter and resequence remaining chapters & Chapter X titles immediately in UI
       setChapters(prev =>
         prev
           .filter(c => c._id !== chapterToDelete._id)
           .sort((a, b) => a.chapter_number - b.chapter_number)
-          .map((c, idx) => ({ ...c, chapter_number: idx + 1 }))
+          .map((c, idx) => {
+            const newNum = idx + 1;
+            return {
+              ...c,
+              chapter_number: newNum,
+              title: syncChapterTitleNumber(c.title, newNum)
+            };
+          })
       );
 
       // Update novels total_chapters in state
@@ -288,10 +305,19 @@ export default function ManageNovels() {
           title: editingChapter.title,
           chapter_number: editingChapter.chapter_number,
           content: englishText,
-          tier: editingChapter.tier
+          tier: editingChapter.tier,
+          syncTitles: editingChapter.syncTitles !== false
         });
-        toast.success('New chapter added successfully!');
-        setChapters([...chapters, res.data.chapter]);
+        toast.success(res.data.message || 'New chapter added successfully!');
+        if (Array.isArray(res.data.chapters)) {
+          setChapters(res.data.chapters);
+        } else if (res.data.chapter) {
+          setChapters(prev => [...prev, res.data.chapter].sort((a, b) => a.chapter_number - b.chapter_number));
+        }
+        if (typeof res.data.total_chapters === 'number') {
+          setNovels(prev => prev.map(n => n._id === selectedNovel ? { ...n, total_chapters: res.data.total_chapters } : n));
+        }
+        triggerRevalidate(res.data.chapter?.chapter_number || editingChapter.chapter_number);
       } else {
         await axios.put(`${API_URL}/admin/chapter/${editingChapter._id}`, { 
           content: englishText,
@@ -299,11 +325,11 @@ export default function ManageNovels() {
         });
         toast.success('Chapter content and title saved successfully!');
         setChapters(chapters.map(c => c._id === editingChapter._id ? { ...c, title: editingChapter.title } : c));
+        triggerRevalidate(editingChapter.chapter_number);
       }
-      triggerRevalidate(editingChapter.chapter_number);
       setEditingChapter(null);
     } catch (err: any) {
-      toast.error('Failed to save chapter content');
+      toast.error(err.response?.data?.message || 'Failed to save chapter content');
     } finally {
       setIsSaving(false);
     }
@@ -790,8 +816,15 @@ export default function ManageNovels() {
               </h3>
               <button
                 onClick={() => {
-                  const nextChapNum = chapters.length > 0 ? Math.max(...chapters.map(c => c.chapter_number)) + 1 : 1;
-                  setEditingChapter({ isNew: true, chapter_number: nextChapNum, title: `Chapter ${nextChapNum}`, tier: 'free' });
+                  const nextChapNum = chapters.length > 0 ? chapters.length + 1 : 1;
+                  setEditingChapter({
+                    isNew: true,
+                    positionMode: 'last',
+                    chapter_number: nextChapNum,
+                    title: `Chapter ${nextChapNum}`,
+                    tier: nextChapNum <= bulkFreeUntil ? 'free' : 'coin',
+                    syncTitles: true
+                  });
                   setEnglishText('');
                   setRawText('');
                 }}
@@ -1141,6 +1174,131 @@ export default function ManageNovels() {
             </div>
 
             <div className="p-3.5 sm:p-6 overflow-y-auto flex-1 text-xs sm:text-sm">
+              {editingChapter.isNew && (
+                <div
+                  className="p-3.5 sm:p-4 rounded-xl border mb-4"
+                  style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border)' }}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+                    <div>
+                      <label style={labelStyle}>Insert Position</label>
+                      <div className="flex flex-wrap gap-2">
+                        {[
+                          { id: 'top', label: 'Top (Ch. 1)' },
+                          { id: 'between', label: 'In Between' },
+                          { id: 'last', label: `Last (Ch. ${chapters.length + 1})` }
+                        ].map((opt) => {
+                          const active = (editingChapter.positionMode || 'last') === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                const total = chapters.length;
+                                const targetNum = opt.id === 'top'
+                                  ? 1
+                                  : opt.id === 'last'
+                                    ? total + 1
+                                    : Math.min(Math.max(2, editingChapter.chapter_number || 2), total + 1);
+                                const isDefaultTitle = /^(?:Chapter|Ch\.?)\s+\d+$/i.test((editingChapter.title || '').trim());
+                                setEditingChapter({
+                                  ...editingChapter,
+                                  positionMode: opt.id,
+                                  chapter_number: targetNum,
+                                  title: isDefaultTitle
+                                    ? `Chapter ${targetNum}`
+                                    : syncChapterTitleNumber(editingChapter.title, targetNum),
+                                  tier: targetNum <= bulkFreeUntil ? 'free' : 'coin'
+                                });
+                              }}
+                              style={{
+                                padding: '6px 12px',
+                                borderRadius: '8px',
+                                fontSize: '12px',
+                                fontWeight: '700',
+                                cursor: 'pointer',
+                                border: active ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                                background: active ? 'var(--accent)' : 'var(--bg-card)',
+                                color: active ? '#fff' : 'var(--text-primary)'
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {editingChapter.positionMode === 'between' && (
+                      <div>
+                        <label style={labelStyle}>Insert At Chapter # (1 to {chapters.length + 1})</label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            max={chapters.length + 1}
+                            value={editingChapter.chapter_number}
+                            onChange={(e) => {
+                              const raw = parseInt(e.target.value, 10);
+                              const maxPos = chapters.length + 1;
+                              const clamped = isNaN(raw) ? 1 : Math.max(1, Math.min(raw, maxPos));
+                              const isDefaultTitle = /^(?:Chapter|Ch\.?)\s+\d+$/i.test((editingChapter.title || '').trim());
+                              setEditingChapter({
+                                ...editingChapter,
+                                chapter_number: clamped,
+                                title: isDefaultTitle
+                                  ? `Chapter ${clamped}`
+                                  : syncChapterTitleNumber(editingChapter.title, clamped),
+                                tier: clamped <= bulkFreeUntil ? 'free' : 'coin'
+                              });
+                            }}
+                            style={{ ...inputStyle, width: '100px', fontWeight: '800', textAlign: 'center' }}
+                          />
+                          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            {editingChapter.chapter_number <= chapters.length
+                              ? `Shifts old Ch. ${editingChapter.chapter_number}+ forward`
+                              : 'Appends at end'}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_190px] gap-3 items-end">
+                    <div>
+                      <label style={labelStyle}>Chapter Title</label>
+                      <input
+                        type="text"
+                        value={editingChapter.title || ''}
+                        onChange={(e) => setEditingChapter({ ...editingChapter, title: e.target.value })}
+                        placeholder={`Chapter ${editingChapter.chapter_number}`}
+                        style={inputStyle}
+                      />
+                    </div>
+                    <div>
+                      <label style={labelStyle}>Tier</label>
+                      <select
+                        value={editingChapter.tier || 'free'}
+                        onChange={(e) => setEditingChapter({ ...editingChapter, tier: e.target.value })}
+                        style={inputStyle}
+                      >
+                        <option value="free">Free Chapter</option>
+                        <option value="coin">Coin Locked (10 ©)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 mt-3 text-xs cursor-pointer select-none" style={{ color: 'var(--text-secondary)' }}>
+                    <input
+                      type="checkbox"
+                      checked={editingChapter.syncTitles !== false}
+                      onChange={(e) => setEditingChapter({ ...editingChapter, syncTitles: e.target.checked })}
+                    />
+                    <span>Auto-resequence &quot;Chapter X&quot; numbers in shifted chapter titles</span>
+                  </label>
+                </div>
+              )}
+
               <div style={{ marginBottom: '16px' }}>
                 <label style={labelStyle}>AI Translation Assistant (Optional - Paste Raw Korean/Foreign Text)</label>
                 <div className="flex flex-col sm:flex-row gap-2.5">

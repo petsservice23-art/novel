@@ -31,6 +31,33 @@ interface ParsedBook {
   chapters: ParsedChapter[];
 }
 
+const syncChapterTitleNumber = (title: string, newNum: number): string => {
+  if (!title || typeof title !== 'string') return `Chapter ${newNum}`;
+  const trimmed = title.trim();
+  const match = trimmed.match(/^(?:Chapter|Ch\.?)\s+\d+(.*)$/i);
+  if (match) {
+    return `Chapter ${newNum}${match[1] || ''}`;
+  }
+  return trimmed;
+};
+
+const textToParagraphs = (raw: string): string[] => {
+  const blocks = raw
+    .split(/\r?\n\s*\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (blocks.length > 0) return blocks;
+  return raw
+    .split(/\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+};
+
+const countWordsFromParagraphs = (paragraphs: string[] | string): number => {
+  const joined = Array.isArray(paragraphs) ? paragraphs.join(' ') : String(paragraphs || '');
+  return joined.replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+};
+
 export default function BulkImporter() {
   const [activeTab, setActiveTab] = useState<'smart' | 'manual'>('smart');
 
@@ -41,8 +68,18 @@ export default function BulkImporter() {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState<{ novelId: string; title: string; count: number } | null>(null);
 
-  // Chapter content modal preview
-  const [previewChapter, setPreviewChapter] = useState<ParsedChapter | null>(null);
+  // Chapter content modal preview / edit & add chapter in preview
+  const [freeChaptersLimit, setFreeChaptersLimit] = useState<number>(50);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const [editPreviewTitle, setEditPreviewTitle] = useState('');
+  const [editPreviewText, setEditPreviewText] = useState('');
+
+  const [showAddPreviewModal, setShowAddPreviewModal] = useState(false);
+  const [addPreviewMode, setAddPreviewMode] = useState<'top' | 'between' | 'last'>('last');
+  const [addPreviewPos, setAddPreviewPos] = useState<number>(1);
+  const [addPreviewTitle, setAddPreviewTitle] = useState('');
+  const [addPreviewText, setAddPreviewText] = useState('');
+  const [addPreviewSyncTitles, setAddPreviewSyncTitles] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // --- Manual Text State ---
@@ -95,8 +132,18 @@ export default function BulkImporter() {
       const data: ParsedBook = res.data;
       data.publishing_status = data.publishing_status || 'ongoing';
       data.genres = data.genres || 'Fantasy, Romance, Drama';
-      setParsedBook(data);
-      toast.success(`Parsed successfully! Found ${data.chapters.length} chapters.`, { id: 'parse-book' });
+      const defaultFree = 50;
+      setFreeChaptersLimit(defaultFree);
+      const normalizedChapters = applyResequence(data.chapters || [], defaultFree, false);
+      const freeCount = normalizedChapters.filter((c) => c.tier === 'free').length;
+      setParsedBook({
+        ...data,
+        chapters: normalizedChapters,
+        total_chapters: normalizedChapters.length,
+        free_chapters: freeCount,
+        locked_chapters: normalizedChapters.length - freeCount,
+      });
+      toast.success(`Parsed successfully! Found ${normalizedChapters.length} chapters.`, { id: 'parse-book' });
     } catch (err: any) {
       console.error(err);
       toast.error(err.response?.data?.message || 'Failed to parse book file', { id: 'parse-book' });
@@ -105,19 +152,15 @@ export default function BulkImporter() {
     }
   };
 
-  // Delete an individual parsed chapter from preview and resequence remaining chapters
-  const handleDeleteParsedChapter = (idx: number) => {
-    if (!parsedBook) return;
-    const removedChapter = parsedBook.chapters[idx];
-    const remaining = parsedBook.chapters.filter((_, i) => i !== idx);
-    const resequenced: ParsedChapter[] = remaining.map((ch, i) => {
+  const applyResequence = (
+    chaptersList: ParsedChapter[],
+    freeLimit: number,
+    syncTitles = true
+  ): ParsedChapter[] => {
+    return chaptersList.map((ch, i) => {
       const newNum = i + 1;
-      const isFree = newNum <= 50;
-      let nextTitle = ch.title;
-      const numMatch = ch.title.match(/^Chapter\s+\d+(\s*[:\-–—].*)?$/i);
-      if (numMatch) {
-        nextTitle = `Chapter ${newNum}${numMatch[1] || ''}`;
-      }
+      const isFree = newNum <= freeLimit;
+      const nextTitle = syncTitles ? syncChapterTitleNumber(ch.title, newNum) : ch.title;
       return {
         ...ch,
         chapter_number: newNum,
@@ -127,6 +170,30 @@ export default function BulkImporter() {
         price: isFree ? 0 : 10,
       };
     });
+  };
+
+  const handleFreeLimitChange = (rawValue: string) => {
+    if (!parsedBook) return;
+    const parsedNum = parseInt(rawValue, 10);
+    const nextLimit = isNaN(parsedNum) ? 0 : Math.max(0, parsedNum);
+    setFreeChaptersLimit(nextLimit);
+    const updated = applyResequence(parsedBook.chapters, nextLimit, false);
+    const freeCount = updated.filter((c) => c.tier === 'free').length;
+    setParsedBook({
+      ...parsedBook,
+      chapters: updated,
+      total_chapters: updated.length,
+      free_chapters: freeCount,
+      locked_chapters: updated.length - freeCount,
+    });
+  };
+
+  // Delete an individual parsed chapter from preview and resequence remaining chapters
+  const handleDeleteParsedChapter = (idx: number) => {
+    if (!parsedBook) return;
+    const removedChapter = parsedBook.chapters[idx];
+    const remaining = parsedBook.chapters.filter((_, i) => i !== idx);
+    const resequenced = applyResequence(remaining, freeChaptersLimit, true);
 
     const freeCount = resequenced.filter((c) => c.tier === 'free').length;
     setParsedBook({
@@ -137,10 +204,91 @@ export default function BulkImporter() {
       locked_chapters: resequenced.length - freeCount,
     });
 
-    if (previewChapter && removedChapter && previewChapter.chapter_number === removedChapter.chapter_number) {
-      setPreviewChapter(null);
+    if (previewIndex !== null) {
+      if (previewIndex === idx) setPreviewIndex(null);
+      else if (previewIndex > idx) setPreviewIndex(previewIndex - 1);
     }
     toast.success(`Removed "${removedChapter?.title || `Chapter ${idx + 1}`}" and resequenced ${resequenced.length} chapters`);
+  };
+
+  const openInspectEditor = (idx: number) => {
+    if (!parsedBook || !parsedBook.chapters[idx]) return;
+    const ch = parsedBook.chapters[idx];
+    setPreviewIndex(idx);
+    setEditPreviewTitle(ch.title || `Chapter ${ch.chapter_number}`);
+    setEditPreviewText(Array.isArray(ch.content) ? ch.content.join('\n\n') : String(ch.content || ''));
+  };
+
+  const handleSaveInspectEdit = () => {
+    if (!parsedBook || previewIndex === null) return;
+    const paragraphs = textToParagraphs(editPreviewText);
+    if (paragraphs.length === 0) {
+      toast.error('Chapter content cannot be empty');
+      return;
+    }
+    const updated = [...parsedBook.chapters];
+    const target = updated[previewIndex];
+    updated[previewIndex] = {
+      ...target,
+      title: editPreviewTitle.trim() || `Chapter ${target.chapter_number}`,
+      content: paragraphs,
+      wordCount: countWordsFromParagraphs(paragraphs),
+    };
+    setParsedBook({ ...parsedBook, chapters: updated });
+    setPreviewIndex(null);
+    toast.success(`Updated Chapter ${target.chapter_number} in preview!`);
+  };
+
+  const openAddPreviewChapterModal = () => {
+    if (!parsedBook) return;
+    const nextPos = parsedBook.chapters.length + 1;
+    setAddPreviewMode('last');
+    setAddPreviewPos(nextPos);
+    setAddPreviewTitle(`Chapter ${nextPos}`);
+    setAddPreviewText('');
+    setAddPreviewSyncTitles(true);
+    setShowAddPreviewModal(true);
+  };
+
+  const handleAddPreviewChapter = () => {
+    if (!parsedBook) return;
+    const paragraphs = textToParagraphs(addPreviewText);
+    if (paragraphs.length === 0) {
+      toast.error('Please enter chapter text');
+      return;
+    }
+
+    const total = parsedBook.chapters.length;
+    const targetPos = addPreviewMode === 'top'
+      ? 1
+      : addPreviewMode === 'last'
+        ? total + 1
+        : Math.max(1, Math.min(addPreviewPos || 1, total + 1));
+
+    const newChapter: ParsedChapter = {
+      chapter_number: targetPos,
+      title: addPreviewTitle.trim() || `Chapter ${targetPos}`,
+      content: paragraphs,
+      wordCount: countWordsFromParagraphs(paragraphs),
+      tier: targetPos <= freeChaptersLimit ? 'free' : 'coin',
+      is_locked: targetPos > freeChaptersLimit,
+      price: targetPos <= freeChaptersLimit ? 0 : 10,
+    };
+
+    const nextList = [...parsedBook.chapters];
+    nextList.splice(targetPos - 1, 0, newChapter);
+    const resequenced = applyResequence(nextList, freeChaptersLimit, addPreviewSyncTitles);
+    const freeCount = resequenced.filter((c) => c.tier === 'free').length;
+
+    setParsedBook({
+      ...parsedBook,
+      chapters: resequenced,
+      total_chapters: resequenced.length,
+      free_chapters: freeCount,
+      locked_chapters: resequenced.length - freeCount,
+    });
+    setShowAddPreviewModal(false);
+    toast.success(`Added Chapter ${targetPos} and resequenced ${resequenced.length} chapters!`);
   };
 
   // 3. Confirm & Upload Parsed Novel to Site
@@ -169,7 +317,8 @@ export default function BulkImporter() {
           cover_image: parsedBook.cover_image || `https://picsum.photos/seed/${encodeURIComponent(parsedBook.title)}/400/600`,
           genres: typeof parsedBook.genres === 'string' ? parsedBook.genres.split(',').map(g => g.trim()).filter(Boolean) : ['Fantasy']
         },
-        chapters: parsedBook.chapters
+        chapters: parsedBook.chapters,
+        freeChaptersCount: freeChaptersLimit
       };
 
       const res = await axios.post(`${API_URL}/admin/save-parsed-book`, payload, {
@@ -589,7 +738,30 @@ export default function BulkImporter() {
                     />
                   </div>
 
-                  {/* Locking Summary Cards */}
+                  {/* Adjustable Free Chapters Control + Locking Summary Cards */}
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl p-3.5 mb-3 border"
+                    style={{
+                      backgroundColor: 'var(--bg-secondary)',
+                      borderColor: 'var(--border)'
+                    }}
+                  >
+                    <div className="flex items-center gap-2.5 flex-wrap text-xs sm:text-sm" style={{ color: 'var(--text-primary)' }}>
+                      <span className="font-bold">Keep Free (Unlocked) Chapters:</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={parsedBook.chapters.length || 9999}
+                        value={freeChaptersLimit}
+                        onChange={(e) => handleFreeLimitChange(e.target.value)}
+                        style={{ ...inputStyle, width: '88px', textAlign: 'center', fontWeight: '800', padding: '6px 8px' }}
+                      />
+                      <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                        (Default 50 · Ch. 1–{freeChaptersLimit} Free, Ch. {freeChaptersLimit + 1}+ locked at 10 coins)
+                      </span>
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
                     <div
                       className="rounded-xl p-3.5 text-center border"
@@ -610,7 +782,7 @@ export default function BulkImporter() {
                     >
                       <span className="text-[11px] font-extrabold uppercase block" style={{ color: '#10b981' }}>Free Chapters</span>
                       <div className="text-xl sm:text-2xl font-black mt-1" style={{ color: '#10b981' }}>
-                        {parsedBook.free_chapters} <span className="text-xs font-semibold" style={{ color: '#059669' }}>(Ch 1 - {parsedBook.free_chapters})</span>
+                        {parsedBook.free_chapters} <span className="text-xs font-semibold" style={{ color: '#059669' }}>({parsedBook.free_chapters > 0 ? `Ch 1 - ${parsedBook.free_chapters}` : 'None'})</span>
                       </div>
                     </div>
                     <div
@@ -622,13 +794,31 @@ export default function BulkImporter() {
                     >
                       <span className="text-[11px] font-extrabold uppercase block" style={{ color: '#f59e0b' }}>Coin Locked (10 Coins)</span>
                       <div className="text-xl sm:text-2xl font-black mt-1" style={{ color: '#f59e0b' }}>
-                        {parsedBook.locked_chapters} <span className="text-xs font-semibold" style={{ color: '#d97706' }}>(Ch 51+)</span>
+                        {parsedBook.locked_chapters} <span className="text-xs font-semibold" style={{ color: '#d97706' }}>({parsedBook.locked_chapters > 0 ? `Ch ${freeChaptersLimit + 1}+` : 'None'})</span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Chapter List Preview with Scroll */}
-                  <label style={labelStyle}>Extracted Chapters ({parsedBook.chapters.length})</label>
+                  {/* Chapter List Preview Header + Add Chapter Button */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <label style={{ ...labelStyle, marginBottom: 0 }}>Extracted Chapters ({parsedBook.chapters.length})</label>
+                    <button
+                      type="button"
+                      onClick={openAddPreviewChapterModal}
+                      style={{
+                        background: 'var(--accent-gradient)',
+                        color: '#ffffff',
+                        border: 'none',
+                        padding: '6px 14px',
+                        borderRadius: '8px',
+                        fontSize: '12px',
+                        fontWeight: '800',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      + Add Chapter
+                    </button>
+                  </div>
                   <div style={{
                     maxHeight: '280px',
                     overflowY: 'auto',
@@ -693,7 +883,7 @@ export default function BulkImporter() {
                           </span>
 
                           <button
-                            onClick={() => setPreviewChapter(ch)}
+                            onClick={() => openInspectEditor(idx)}
                             style={{
                               background: 'var(--bg-secondary)',
                               color: 'var(--text-primary)',
@@ -705,7 +895,7 @@ export default function BulkImporter() {
                               cursor: 'pointer'
                             }}
                           >
-                            Inspect Content
+                            Inspect / Edit
                           </button>
 
                           <button
@@ -852,11 +1042,11 @@ export default function BulkImporter() {
         </div>
       )}
 
-      {/* CHAPTER CONTENT INSPECTION MODAL */}
-      {previewChapter && (
+      {/* CHAPTER CONTENT INSPECTION & EDIT MODAL */}
+      {parsedBook && previewIndex !== null && parsedBook.chapters[previewIndex] && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-5">
           <div
-            className="rounded-2xl sm:rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl border-2"
+            className="rounded-2xl sm:rounded-3xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl border-2"
             style={{
               backgroundColor: 'var(--bg-card)',
               borderColor: 'var(--border)',
@@ -866,14 +1056,14 @@ export default function BulkImporter() {
             <div className="p-4 sm:p-5 border-b flex justify-between items-center" style={{ borderColor: 'var(--border)' }}>
               <div>
                 <span className="text-[11px] font-extrabold uppercase tracking-wider block" style={{ color: 'var(--accent)' }}>
-                  Chapter Inspection
+                  Inspect &amp; Edit Chapter #{parsedBook.chapters[previewIndex].chapter_number}
                 </span>
                 <h3 className="text-base sm:text-lg font-black m-0 mt-0.5" style={{ color: 'var(--text-primary)' }}>
-                  {previewChapter.title}
+                  {editPreviewTitle || parsedBook.chapters[previewIndex].title}
                 </h3>
               </div>
               <button
-                onClick={() => setPreviewChapter(null)}
+                onClick={() => setPreviewIndex(null)}
                 className="border-0 rounded-full w-8 h-8 cursor-pointer font-bold flex items-center justify-center transition-colors"
                 style={{
                   backgroundColor: 'var(--bg-secondary)',
@@ -885,23 +1075,225 @@ export default function BulkImporter() {
               </button>
             </div>
 
-            <div className="p-4 sm:p-6 overflow-y-auto flex-1 text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--text-primary)' }}>
-              {Array.isArray(previewChapter.content) ? (
-                previewChapter.content.map((p, idx) => (
-                  <p key={idx} className="mb-3">{p}</p>
-                ))
-              ) : (
-                <p>{previewChapter.content}</p>
-              )}
+            <div className="p-4 sm:p-6 overflow-y-auto flex-1 text-xs sm:text-sm space-y-4" style={{ color: 'var(--text-primary)' }}>
+              <div>
+                <label style={labelStyle}>Chapter Title</label>
+                <input
+                  type="text"
+                  value={editPreviewTitle}
+                  onChange={(e) => setEditPreviewTitle(e.target.value)}
+                  style={inputStyle}
+                />
+              </div>
+
+              <div>
+                <div className="flex justify-between items-center mb-1.5">
+                  <label style={{ ...labelStyle, marginBottom: 0 }}>Chapter Content (Editable)</label>
+                  <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    ~{countWordsFromParagraphs(textToParagraphs(editPreviewText))} words
+                  </span>
+                </div>
+                <textarea
+                  rows={14}
+                  value={editPreviewText}
+                  onChange={(e) => setEditPreviewText(e.target.value)}
+                  style={{ ...inputStyle, resize: 'vertical', lineHeight: '1.7', fontSize: '14px' }}
+                />
+              </div>
             </div>
 
-            <div className="p-3 sm:p-4 border-t flex justify-end" style={{ borderColor: 'var(--border)' }}>
+            <div className="p-3 sm:p-4 border-t flex justify-end gap-2.5" style={{ borderColor: 'var(--border)' }}>
               <button
-                onClick={() => setPreviewChapter(null)}
+                onClick={() => setPreviewIndex(null)}
+                className="py-2 px-5 rounded-lg font-bold text-xs cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: 'var(--bg-secondary)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border)'
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveInspectEdit}
                 className="text-white border-0 py-2 px-5 rounded-lg font-bold text-xs cursor-pointer transition-colors"
                 style={{ background: 'var(--accent-gradient)' }}
               >
-                Close Preview
+                💾 Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADD CHAPTER TO PREVIEW MODAL */}
+      {parsedBook && showAddPreviewModal && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-5">
+          <div
+            className="rounded-2xl sm:rounded-3xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl border-2"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border)',
+              color: 'var(--text-primary)'
+            }}
+          >
+            <div className="p-4 sm:p-5 border-b flex justify-between items-center" style={{ borderColor: 'var(--border)' }}>
+              <div>
+                <span className="text-[11px] font-extrabold uppercase tracking-wider block" style={{ color: 'var(--accent)' }}>
+                  Preview Chapter Editor
+                </span>
+                <h3 className="text-base sm:text-lg font-black m-0 mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                  Add New Chapter to Preview
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowAddPreviewModal(false)}
+                className="border-0 rounded-full w-8 h-8 cursor-pointer font-bold flex items-center justify-center transition-colors"
+                style={{
+                  backgroundColor: 'var(--bg-secondary)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border)'
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-6 overflow-y-auto flex-1 text-xs sm:text-sm space-y-4">
+              <div
+                className="p-3.5 rounded-xl border"
+                style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border)' }}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+                  <div>
+                    <label style={labelStyle}>Insert Position</label>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { id: 'top' as const, label: 'Top (Ch. 1)' },
+                        { id: 'between' as const, label: 'In Between' },
+                        { id: 'last' as const, label: `Last (Ch. ${parsedBook.chapters.length + 1})` }
+                      ].map((opt) => {
+                        const active = addPreviewMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              const total = parsedBook.chapters.length;
+                              const nextPos = opt.id === 'top'
+                                ? 1
+                                : opt.id === 'last'
+                                  ? total + 1
+                                  : Math.min(Math.max(2, addPreviewPos || 2), total + 1);
+                              setAddPreviewMode(opt.id);
+                              setAddPreviewPos(nextPos);
+                              if (/^(?:Chapter|Ch\.?)\s+\d+$/i.test(addPreviewTitle.trim())) {
+                                setAddPreviewTitle(`Chapter ${nextPos}`);
+                              } else {
+                                setAddPreviewTitle(syncChapterTitleNumber(addPreviewTitle, nextPos));
+                              }
+                            }}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '8px',
+                              fontSize: '12px',
+                              fontWeight: '700',
+                              cursor: 'pointer',
+                              border: active ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                              background: active ? 'var(--accent)' : 'var(--bg-card)',
+                              color: active ? '#fff' : 'var(--text-primary)'
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {addPreviewMode === 'between' && (
+                    <div>
+                      <label style={labelStyle}>Insert At Chapter # (1 to {parsedBook.chapters.length + 1})</label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={parsedBook.chapters.length + 1}
+                          value={addPreviewPos}
+                          onChange={(e) => {
+                            const raw = parseInt(e.target.value, 10);
+                            const maxPos = parsedBook.chapters.length + 1;
+                            const clamped = isNaN(raw) ? 1 : Math.max(1, Math.min(raw, maxPos));
+                            setAddPreviewPos(clamped);
+                            if (/^(?:Chapter|Ch\.?)\s+\d+$/i.test(addPreviewTitle.trim())) {
+                              setAddPreviewTitle(`Chapter ${clamped}`);
+                            } else {
+                              setAddPreviewTitle(syncChapterTitleNumber(addPreviewTitle, clamped));
+                            }
+                          }}
+                          style={{ ...inputStyle, width: '100px', fontWeight: '800', textAlign: 'center' }}
+                        />
+                        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          {addPreviewPos <= parsedBook.chapters.length
+                            ? `Shifts Ch. ${addPreviewPos}+ forward`
+                            : 'Appends at end'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label style={labelStyle}>Chapter Title</label>
+                  <input
+                    type="text"
+                    value={addPreviewTitle}
+                    onChange={(e) => setAddPreviewTitle(e.target.value)}
+                    placeholder={`Chapter ${addPreviewPos}`}
+                    style={inputStyle}
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 mt-3 text-xs cursor-pointer select-none" style={{ color: 'var(--text-secondary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={addPreviewSyncTitles}
+                    onChange={(e) => setAddPreviewSyncTitles(e.target.checked)}
+                  />
+                  <span>Auto-resequence &quot;Chapter X&quot; numbers in subsequent titles</span>
+                </label>
+              </div>
+
+              <div>
+                <label style={labelStyle}>Chapter Content</label>
+                <textarea
+                  rows={12}
+                  value={addPreviewText}
+                  onChange={(e) => setAddPreviewText(e.target.value)}
+                  placeholder="Write or paste chapter paragraphs here..."
+                  style={{ ...inputStyle, resize: 'vertical', lineHeight: '1.7', fontSize: '14px' }}
+                />
+              </div>
+            </div>
+
+            <div className="p-3 sm:p-4 border-t flex justify-end gap-2.5" style={{ borderColor: 'var(--border)' }}>
+              <button
+                onClick={() => setShowAddPreviewModal(false)}
+                className="py-2 px-5 rounded-lg font-bold text-xs cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: 'var(--bg-secondary)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border)'
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleAddPreviewChapter}
+                className="text-white border-0 py-2 px-5 rounded-lg font-bold text-xs cursor-pointer transition-colors"
+                style={{ background: 'var(--accent-gradient)' }}
+              >
+                + Insert Chapter
               </button>
             </div>
           </div>
