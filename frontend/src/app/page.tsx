@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { fetchAllNovels, NovelItem } from '@/utils/ssrApi';
 import { formatTimeAgo } from '@/utils/timeAgo';
 import HeroCarousel from '@/components/HeroCarousel';
+import HomeFallbackSections from '@/components/HomeFallbackSections';
 import TimeAgo from '@/components/TimeAgo';
 
 export const metadata: Metadata = {
@@ -176,6 +177,10 @@ export default async function Home() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListSchema) }}
       />
 
+      {novels.length === 0 ? (
+        <HomeFallbackSections />
+      ) : (
+        <>
       {/* 1. HERO CAROUSEL */}
       <HeroCarousel novels={heroNovels} />
 
@@ -258,6 +263,8 @@ export default async function Home() {
         </section>
 
       </div>
+        </>
+      )}
     </div>
   );
 }

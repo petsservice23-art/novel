@@ -1,6 +1,8 @@
 import { cache } from 'react';
 
 // Central SSR & Client API configuration
+const PUBLIC_RAILWAY_API = 'https://novel-production-a7e3b704.up.railway.app/api';
+
 const getApiBaseUrl = () => {
   if (process.env.INTERNAL_API_URL) return process.env.INTERNAL_API_URL;
   if (typeof window !== 'undefined' && process.env.NEXT_PUBLIC_API_URL) {
@@ -8,12 +10,38 @@ const getApiBaseUrl = () => {
   }
   // When running on server in production or when local backend is not present, use Railway live backend
   if (process.env.NODE_ENV === 'production' || !process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_URL.includes('localhost')) {
-    return 'https://novel-production-a7e3b704.up.railway.app/api';
+    return PUBLIC_RAILWAY_API;
   }
   return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 };
 
 export const API_BASE_URL = getApiBaseUrl();
+
+async function fetchWithFallback(path: string, revalidateSeconds: number): Promise<Response | null> {
+  const candidates = [API_BASE_URL];
+  if (API_BASE_URL !== PUBLIC_RAILWAY_API && process.env.NODE_ENV === 'production') {
+    candidates.push(PUBLIC_RAILWAY_API);
+  }
+
+  for (const base of candidates) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(`${base}${path}`, {
+          next: { revalidate: revalidateSeconds },
+        });
+        if (res.ok || res.status === 403 || res.status === 404) {
+          return res;
+        }
+      } catch {
+        // Retry once or fall back to public Railway endpoint (e.g., during Railway build when .railway.internal is unavailable)
+      }
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    }
+  }
+  return null;
+}
 
 export interface NovelItem {
   _id: string;
@@ -53,10 +81,8 @@ export interface ChapterItem {
 
 export const fetchAllNovels = cache(async (revalidateSeconds: number = 3600): Promise<NovelItem[]> => {
   try {
-    const res = await fetch(`${API_BASE_URL}/novels`, {
-      next: { revalidate: revalidateSeconds }
-    });
-    if (!res.ok) return [];
+    const res = await fetchWithFallback('/novels', revalidateSeconds);
+    if (!res || !res.ok) return [];
     const data = await res.json();
     const list: NovelItem[] = Array.isArray(data) ? data : (data.novels || []);
     // Filter out hidden novels to respect content rights
@@ -69,10 +95,8 @@ export const fetchAllNovels = cache(async (revalidateSeconds: number = 3600): Pr
 
 export const fetchNovelById = cache(async (id: string, revalidateSeconds: number = 3600): Promise<NovelItem | null> => {
   try {
-    const res = await fetch(`${API_BASE_URL}/novels/${id}`, {
-      next: { revalidate: revalidateSeconds }
-    });
-    if (!res.ok) return null;
+    const res = await fetchWithFallback(`/novels/${id}`, revalidateSeconds);
+    if (!res || !res.ok) return null;
     const data = await res.json();
     if (!data || data.message || !data.title) return null;
     return data;
@@ -84,10 +108,8 @@ export const fetchNovelById = cache(async (id: string, revalidateSeconds: number
 
 export const fetchNovelChapters = cache(async (novelId: string, revalidateSeconds: number = 3600): Promise<ChapterItem[]> => {
   try {
-    const res = await fetch(`${API_BASE_URL}/chapters/novel/${novelId}`, {
-      next: { revalidate: revalidateSeconds }
-    });
-    if (!res.ok) return [];
+    const res = await fetchWithFallback(`/chapters/novel/${novelId}`, revalidateSeconds);
+    if (!res || !res.ok) return [];
     const data = await res.json();
     if (!Array.isArray(data)) return [];
     return data.sort((a, b) => a.chapter_number - b.chapter_number);
@@ -107,9 +129,8 @@ export const fetchChapterByNum = cache(async (
   chapterNum: string | number
 ): Promise<ChapterItem | null> => {
   try {
-    const res = await fetch(`${API_BASE_URL}/chapters/novel/${novelId}/chapter/${chapterNum}`, {
-      next: { revalidate: 604800 }
-    });
+    const res = await fetchWithFallback(`/chapters/novel/${novelId}/chapter/${chapterNum}`, 604800);
+    if (!res) return null;
 
     if (res.status === 403) {
       const data = await res.json().catch(() => ({}));
