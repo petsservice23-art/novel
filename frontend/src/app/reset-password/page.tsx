@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, Suspense } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import axios from 'axios';
@@ -10,7 +10,7 @@ import { useAuth } from '@/context/AuthContext';
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { fetchUser } = useAuth();
+  const { user, fetchUser } = useAuth();
 
   const token = searchParams.get('token') || '';
   const [password, setPassword] = useState('');
@@ -18,6 +18,16 @@ function ResetPasswordForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const didClearSessionRef = useRef(false);
+
+  useEffect(() => {
+    if (token && user && !didClearSessionRef.current) {
+      didClearSessionRef.current = true;
+      axios.post('/api/auth/logout')
+        .then(() => fetchUser())
+        .catch(() => {});
+    }
+  }, [token, user, fetchUser]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,9 +48,9 @@ function ResetPasswordForm() {
     setErrorMsg('');
     try {
       const res = await axios.post('/api/auth/reset-password', { token, password });
-      toast.success(res.data?.message || 'Password reset successfully!');
+      toast.success(res.data?.message || 'Password reset successfully! Please sign in.');
       await fetchUser();
-      router.push('/');
+      router.push('/login');
     } catch (err: any) {
       const msg = err.response?.data?.message || 'Failed to reset password';
       setErrorMsg(msg);

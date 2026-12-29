@@ -96,8 +96,11 @@ const registerUser = async (req, res) => {
 // @route   POST /api/auth/logout
 // @access  Public
 const logoutUser = (req, res) => {
+  const isProd = process.env.NODE_ENV === 'production';
   res.cookie('jwt', '', {
     httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
     expires: new Date(0),
   });
   res.status(200).json({ message: 'Logged out successfully' });
@@ -419,16 +422,16 @@ const resetPassword = async (req, res) => {
     user.resetPasswordExpires = undefined;
     await user.save();
 
-    generateToken(res, user._id, true);
+    const isProd = process.env.NODE_ENV === 'production';
+    res.cookie('jwt', '', {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: isProd ? 'none' : 'lax',
+      expires: new Date(0),
+    });
 
     return res.json({
-      message: 'Password reset successfully! Signing you in...',
-      _id: user._id,
-      username: user.username,
-      email: user.email,
-      role: user.role,
-      avatar: user.avatar,
-      coins: user.coins
+      message: 'Password reset successfully! Please sign in with your new password.'
     });
   } catch (error) {
     console.error('resetPassword error:', error);
