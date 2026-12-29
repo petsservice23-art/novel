@@ -64,18 +64,35 @@ const getPayPalAccessToken = async () => {
 const createPayPalOrder = async (amount, currencyCode, description, returnUrl, cancelUrl) => {
   const accessToken = await getPayPalAccessToken();
   const baseUrl = getPayPalBaseUrl();
+  const formattedAmount = amount.toFixed(2);
   const bodyPayload = {
     intent: 'CAPTURE',
     purchase_units: [{
       amount: {
         currency_code: currencyCode,
-        value: amount.toFixed(2)
+        value: formattedAmount,
+        breakdown: {
+          item_total: {
+            currency_code: currencyCode,
+            value: formattedAmount
+          }
+        }
       },
-      description
+      description,
+      items: [{
+        name: (description || 'SegyeNovels Digital Coins').slice(0, 127),
+        quantity: '1',
+        unit_amount: {
+          currency_code: currencyCode,
+          value: formattedAmount
+        },
+        category: 'DIGITAL_GOODS'
+      }]
     }],
     application_context: {
       brand_name: 'SegyeNovels',
       landing_page: 'NO_PREFERENCE',
+      shipping_preference: 'NO_SHIPPING',
       user_action: 'PAY_NOW',
       ...(returnUrl ? { return_url: returnUrl } : {}),
       ...(cancelUrl ? { cancel_url: cancelUrl } : {})
