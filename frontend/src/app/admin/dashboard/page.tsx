@@ -9,6 +9,13 @@ interface Stats {
   novels: number;
   chapters: number;
   revenue: number;
+  revenueByCurrency?: {
+    USD: number;
+    INR: number;
+    EUR: number;
+  };
+  paidOrdersCount?: number;
+  pendingOrdersCount?: number;
 }
 
 export default function AdminDashboard() {
@@ -39,11 +46,28 @@ export default function AdminDashboard() {
     );
   }
 
+  const revenueUSD = Number(stats?.revenue || 0);
+  const byCurr = stats?.revenueByCurrency;
+  const currencyParts: string[] = [];
+  if (byCurr?.USD) currencyParts.push(`$${byCurr.USD.toFixed(2)} USD`);
+  if (byCurr?.INR) currencyParts.push(`₹${byCurr.INR.toLocaleString('en-IN')} INR`);
+  if (byCurr?.EUR) currencyParts.push(`€${byCurr.EUR.toFixed(2)} EUR`);
+  const revenueSubtext = stats?.paidOrdersCount
+    ? `${stats.paidOrdersCount} paid order${stats.paidOrdersCount === 1 ? '' : 's'}${currencyParts.length ? ` (${currencyParts.join(' + ')})` : ''}`
+    : `${stats?.pendingOrdersCount || 0} pending · 0 paid`;
+
   const statCards = [
-    { label: 'Total Users', value: (stats?.users || 0).toLocaleString(), icon: '👥', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.12)' },
-    { label: 'Total Novels', value: (stats?.novels || 0).toLocaleString(), icon: '📚', color: '#10b981', bg: 'rgba(16, 185, 129, 0.12)' },
-    { label: 'Total Chapters', value: (stats?.chapters || 0).toLocaleString(), icon: '📝', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.12)' },
-    { label: 'Platform Revenue', value: `$${(stats?.revenue || 0).toLocaleString()}`, icon: '💰', color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.12)' },
+    { label: 'Total Users', value: (stats?.users || 0).toLocaleString(), icon: '👥', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.12)', subtext: '' },
+    { label: 'Total Novels', value: (stats?.novels || 0).toLocaleString(), icon: '📚', color: '#10b981', bg: 'rgba(16, 185, 129, 0.12)', subtext: '' },
+    { label: 'Total Chapters', value: (stats?.chapters || 0).toLocaleString(), icon: '📝', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.12)', subtext: '' },
+    {
+      label: 'Platform Revenue',
+      value: `$${revenueUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      icon: '💰',
+      color: '#8b5cf6',
+      bg: 'rgba(139, 92, 246, 0.12)',
+      subtext: revenueSubtext
+    },
   ];
 
   return (
@@ -96,6 +120,11 @@ export default function AdminDashboard() {
               <h2 style={{ fontSize: '28px', fontWeight: '900', color: 'var(--text-primary)', margin: '4px 0 0' }}>
                 {card.value}
               </h2>
+              {card.subtext && (
+                <p style={{ color: 'var(--text-muted)', fontSize: '11px', fontWeight: '600', margin: '4px 0 0' }}>
+                  {card.subtext}
+                </p>
+              )}
             </div>
           </div>
         ))}

@@ -10,18 +10,63 @@ const { cleanChapterContent } = require('../utils/textCleaner');
 // @route   GET /api/admin/stats
 exports.getAdminStats = async (req, res) => {
   try {
-    const totalUsers = await User.countDocuments();
-    const totalNovels = await Novel.countDocuments();
-    const totalChapters = await Chapter.countDocuments();
-    
-    // Simple revenue calculation (mock for now)
-    const totalCoinsPurchased = 0; 
-    
+    const [totalUsers, totalNovels, totalChapters, revenueAgg, pendingCount] = await Promise.all([
+      User.countDocuments(),
+      Novel.countDocuments(),
+      Chapter.countDocuments(),
+      Transaction.aggregate([
+        {
+          $match: {
+            status: 'success',
+            $or: [
+              { payment_id: { $exists: false } },
+              { payment_id: null },
+              { payment_id: { $not: /^mock_/ } }
+            ]
+          }
+        },
+        {
+          $group: {
+            _id: '$currency',
+            totalAmount: { $sum: '$amount' },
+            count: { $sum: 1 }
+          }
+        }
+      ]),
+      Transaction.countDocuments({
+        status: 'pending',
+        payment_id: { $not: /^mock_/ }
+      })
+    ]);
+
+    const revenueByCurrency = { USD: 0, INR: 0, EUR: 0 };
+    let paidOrdersCount = 0;
+
+    for (const row of revenueAgg) {
+      const code = (row._id || 'USD').toUpperCase();
+      if (code === 'INR') revenueByCurrency.INR += row.totalAmount || 0;
+      else if (code === 'EUR') revenueByCurrency.EUR += row.totalAmount || 0;
+      else revenueByCurrency.USD += row.totalAmount || 0;
+      paidOrdersCount += row.count || 0;
+    }
+
+    // Approximate USD-normalized total (1 USD ~ 85 INR, 1 EUR ~ 1.08 USD)
+    const normalizedRevenueUSD = Number(
+      (
+        revenueByCurrency.USD +
+        revenueByCurrency.INR / 85 +
+        revenueByCurrency.EUR * 1.08
+      ).toFixed(2)
+    );
+
     res.json({
       users: totalUsers,
       novels: totalNovels,
       chapters: totalChapters,
-      revenue: totalCoinsPurchased
+      revenue: normalizedRevenueUSD,
+      revenueByCurrency,
+      paidOrdersCount,
+      pendingOrdersCount: pendingCount
     });
   } catch (error) {
     res.status(500).json({ message: error.message });

@@ -29,7 +29,9 @@ const userSchema = new mongoose.Schema({
   ad_unlocks_today: { type: Number, default: 0 },
   last_ad_unlock_reset: { type: Date },
   notification_tokens: [{ type: String }],
-  is_vip: { type: Boolean, default: false }
+  is_vip: { type: Boolean, default: false },
+  resetPasswordToken: { type: String },
+  resetPasswordExpires: { type: Date }
 }, { timestamps: true });
 
 // Hash password before saving

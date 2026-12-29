@@ -58,6 +58,205 @@ const countWordsFromParagraphs = (paragraphs: string[] | string): number => {
   return joined.replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(Boolean).length;
 };
 
+const splitParagraphBalanced = (
+  paragraphs: string[],
+  numParts: number
+): string[][] => {
+  if (numParts <= 1 || paragraphs.length <= 1) return [paragraphs];
+
+  // Expand paragraphs at sentence boundaries only if paragraph count < requested parts
+  let units = paragraphs.filter((p) => p.trim().length > 0);
+  while (units.length < numParts) {
+    let longestIdx = -1;
+    let longestLen = 0;
+    for (let i = 0; i < units.length; i++) {
+      if (units[i].length > longestLen) {
+        longestLen = units[i].length;
+        longestIdx = i;
+      }
+    }
+    if (longestIdx === -1 || longestLen < 80) break;
+    const targetText = units[longestIdx];
+    const sentences = targetText.match(/[^.!?]+[.!?]+(?:\s+|$)|[^.!?]+$/g);
+    if (sentences && sentences.length > 1) {
+      const mid = Math.ceil(sentences.length / 2);
+      const firstHalf = sentences.slice(0, mid).join('').trim();
+      const secondHalf = sentences.slice(mid).join('').trim();
+      if (firstHalf && secondHalf) {
+        units = [
+          ...units.slice(0, longestIdx),
+          firstHalf,
+          secondHalf,
+          ...units.slice(longestIdx + 1),
+        ];
+        continue;
+      }
+    }
+    // Word fallback if no sentence punctuation exists
+    const words = targetText.split(/\s+/);
+    if (words.length < 4) break;
+    const half = Math.ceil(words.length / 2);
+    units = [
+      ...units.slice(0, longestIdx),
+      words.slice(0, half).join(' '),
+      words.slice(half).join(' '),
+      ...units.slice(longestIdx + 1),
+    ];
+  }
+
+  const actualParts = Math.min(numParts, units.length);
+  if (actualParts <= 1) return [units];
+
+  const unitWords = units.map((u) => countWordsFromParagraphs([u]));
+  const totalWords = unitWords.reduce((a, b) => a + b, 0) || units.length;
+
+  const chunks: string[][] = [];
+  let cursor = 0;
+  let wordsConsumed = 0;
+
+  for (let p = 0; p < actualParts; p++) {
+    const remainingParts = actualParts - p;
+    if (remainingParts === 1) {
+      chunks.push(units.slice(cursor));
+      break;
+    }
+
+    const remainingWords = totalWords - wordsConsumed;
+    const idealChunkWords = remainingWords / remainingParts;
+    const maxEnd = units.length - (remainingParts - 1);
+
+    let chunkWords = 0;
+    let end = cursor;
+    while (end < maxEnd) {
+      const nextWordCount = unitWords[end] || 1;
+      const beforeDiff = Math.abs(idealChunkWords - chunkWords);
+      const afterDiff = Math.abs(idealChunkWords - (chunkWords + nextWordCount));
+      if (end > cursor && afterDiff > beforeDiff) break;
+      chunkWords += nextWordCount;
+      end++;
+      if (chunkWords >= idealChunkWords) break;
+    }
+
+    if (end === cursor) {
+      chunkWords += unitWords[cursor] || 1;
+      end = cursor + 1;
+    }
+
+    chunks.push(units.slice(cursor, end));
+    wordsConsumed += chunkWords;
+    cursor = end;
+  }
+
+  return chunks.filter((c) => c.length > 0);
+};
+
+const divideChaptersInRange = (
+  chapters: ParsedChapter[],
+  rangeStart1Based: number,
+  rangeEnd1Based: number,
+  mode: 'count' | 'words',
+  targetValue: number,
+  titleStyle: 'chapter' | 'sidestory'
+): ParsedChapter[] => {
+  const startIdx = Math.max(0, rangeStart1Based - 1);
+  const endIdx = Math.min(chapters.length - 1, rangeEnd1Based - 1);
+  if (startIdx > endIdx) return chapters;
+
+  const before = chapters.slice(0, startIdx);
+  const targetSlice = chapters.slice(startIdx, endIdx + 1);
+  const after = chapters.slice(endIdx + 1);
+
+  const sliceWords = targetSlice.map((ch) => Math.max(1, ch.wordCount || countWordsFromParagraphs(ch.content)));
+  const totalSliceWords = sliceWords.reduce((a, b) => a + b, 0);
+
+  let partsPerChapter: number[] = [];
+
+  if (mode === 'count') {
+    const desiredTotal = Math.max(1, Math.round(targetValue));
+    if (desiredTotal <= targetSlice.length) {
+      // Merge whole selected range into fewer chapters if desiredTotal < slice length
+      const mergedUnits = targetSlice.flatMap((ch) => ch.content || []);
+      const splitChunks = splitParagraphBalanced(mergedUnits, desiredTotal);
+      const generated: ParsedChapter[] = splitChunks.map((chunk, idx) => ({
+        chapter_number: startIdx + idx + 1,
+        title: titleStyle === 'sidestory' ? `Side Story ${idx + 1}` : `Chapter ${startIdx + idx + 1}`,
+        content: chunk,
+        wordCount: countWordsFromParagraphs(chunk),
+        tier: 'free',
+        is_locked: false,
+        price: 0,
+      }));
+      return [...before, ...generated, ...after];
+    }
+
+    const idealWordsPerPart = Math.max(1, totalSliceWords / desiredTotal);
+    partsPerChapter = sliceWords.map((w) => Math.max(1, Math.round(w / idealWordsPerPart)));
+
+    // Fine-tune sum(partsPerChapter) to exact desiredTotal
+    let currentSum = partsPerChapter.reduce((a, b) => a + b, 0);
+    while (currentSum < desiredTotal) {
+      let bestIdx = 0;
+      let bestDensity = -1;
+      for (let i = 0; i < targetSlice.length; i++) {
+        const density = sliceWords[i] / partsPerChapter[i];
+        if (density > bestDensity) {
+          bestDensity = density;
+          bestIdx = i;
+        }
+      }
+      partsPerChapter[bestIdx]++;
+      currentSum++;
+    }
+    while (currentSum > desiredTotal) {
+      let bestIdx = -1;
+      let lowestDensity = Infinity;
+      for (let i = 0; i < targetSlice.length; i++) {
+        if (partsPerChapter[i] > 1) {
+          const density = sliceWords[i] / partsPerChapter[i];
+          if (density < lowestDensity) {
+            lowestDensity = density;
+            bestIdx = i;
+          }
+        }
+      }
+      if (bestIdx === -1) break;
+      partsPerChapter[bestIdx]--;
+      currentSum--;
+    }
+  } else {
+    const maxWords = Math.max(200, Math.round(targetValue));
+    partsPerChapter = sliceWords.map((w) => {
+      if (w <= maxWords * 1.2) return 1;
+      return Math.max(2, Math.round(w / maxWords));
+    });
+  }
+
+  const generated: ParsedChapter[] = [];
+  let sideStoryCounter = 1;
+  targetSlice.forEach((ch, i) => {
+    const numParts = partsPerChapter[i] || 1;
+    const chunks = numParts > 1 ? splitParagraphBalanced(ch.content || [], numParts) : [ch.content || []];
+    chunks.forEach((chunk) => {
+      const globalNum = startIdx + generated.length + 1;
+      const title =
+        titleStyle === 'sidestory'
+          ? `Side Story ${sideStoryCounter++}`
+          : `Chapter ${globalNum}`;
+      generated.push({
+        chapter_number: globalNum,
+        title,
+        content: chunk,
+        wordCount: countWordsFromParagraphs(chunk),
+        tier: 'free',
+        is_locked: false,
+        price: 0,
+      });
+    });
+  });
+
+  return [...before, ...generated, ...after];
+};
+
 export default function BulkImporter() {
   const [activeTab, setActiveTab] = useState<'smart' | 'manual'>('smart');
 
@@ -81,6 +280,23 @@ export default function BulkImporter() {
   const [addPreviewText, setAddPreviewText] = useState('');
   const [addPreviewSyncTitles, setAddPreviewSyncTitles] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const appendFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Append EPUB/PDF & Simplified Smart Chapter Splitter State
+  const [isAppending, setIsAppending] = useState(false);
+  const [appendedRange, setAppendedRange] = useState<{ start: number; end: number; fileName: string } | null>(null);
+  const [showDivideModal, setShowDivideModal] = useState(false);
+  const [divideScope, setDivideScope] = useState<'all' | 'range'>('all');
+  const [divideFromCh, setDivideFromCh] = useState<number>(1);
+  const [divideToCh, setDivideToCh] = useState<number>(1);
+  const [divideMode, setDivideMode] = useState<'count' | 'words'>('count');
+  const [divideTargetCount, setDivideTargetCount] = useState<number>(150);
+  const [divideTargetWords, setDivideTargetWords] = useState<number>(1500);
+  const [divideTitleStyle, setDivideTitleStyle] = useState<'chapter' | 'sidestory'>('chapter');
+  const [preSplitSnapshot, setPreSplitSnapshot] = useState<{
+    chapters: ParsedChapter[];
+    appendedRange: { start: number; end: number; fileName: string } | null;
+  } | null>(null);
 
   // --- Manual Text State ---
   const [manualTitle, setManualTitle] = useState('');
@@ -134,6 +350,8 @@ export default function BulkImporter() {
       data.genres = data.genres || 'Fantasy, Romance, Drama';
       const defaultFree = 50;
       setFreeChaptersLimit(defaultFree);
+      setAppendedRange(null);
+      setPreSplitSnapshot(null);
       const normalizedChapters = applyResequence(data.chapters || [], defaultFree, false);
       const freeCount = normalizedChapters.filter((c) => c.tier === 'free').length;
       setParsedBook({
@@ -291,6 +509,163 @@ export default function BulkImporter() {
     toast.success(`Added Chapter ${targetPos} and resequenced ${resequenced.length} chapters!`);
   };
 
+  // 2b. Append Another EPUB / PDF Below Existing Preview Chapters
+  const handleAppendFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const appendFile = e.target.files?.[0];
+    if (e.target) e.target.value = '';
+    if (!appendFile || !parsedBook) return;
+
+    const ext = appendFile.name.toLowerCase();
+    if (!ext.endsWith('.epub') && !ext.endsWith('.pdf')) {
+      toast.error('Please select an .epub or .pdf file to append');
+      return;
+    }
+
+    setIsAppending(true);
+    const formData = new FormData();
+    formData.append('book', appendFile);
+    toast.loading(`Appending "${appendFile.name}"...`, { id: 'append-book' });
+
+    try {
+      const res = await axios.post(`${API_URL}/admin/parse-book`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 300000,
+      });
+
+      const appendedData: ParsedBook = res.data;
+      const incomingChapters = (appendedData.chapters || []).filter(
+        (c) => Array.isArray(c.content) && c.content.length > 0
+      );
+
+      if (incomingChapters.length === 0) {
+        toast.error(`No readable chapters found inside "${appendFile.name}"`, { id: 'append-book' });
+        return;
+      }
+
+      const startNum = parsedBook.chapters.length + 1;
+      const combined = [...parsedBook.chapters, ...incomingChapters];
+      const resequenced = applyResequence(combined, freeChaptersLimit, true);
+      const freeCount = resequenced.filter((c) => c.tier === 'free').length;
+      const endNum = resequenced.length;
+
+      setPreSplitSnapshot(null);
+      setAppendedRange({
+        start: startNum,
+        end: endNum,
+        fileName: appendFile.name,
+      });
+      setParsedBook({
+        ...parsedBook,
+        chapters: resequenced,
+        total_chapters: resequenced.length,
+        free_chapters: freeCount,
+        locked_chapters: resequenced.length - freeCount,
+      });
+
+      toast.success(
+        `Appended ${incomingChapters.length} chapters from "${appendFile.name}" (Ch. ${startNum}–${endNum})!`,
+        { id: 'append-book' }
+      );
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err.response?.data?.message || 'Failed to parse appended file', { id: 'append-book' });
+    } finally {
+      setIsAppending(false);
+    }
+  };
+
+  // 2c. Open Simplified Divide Chapters Modal
+  const openDivideModal = () => {
+    if (!parsedBook || parsedBook.chapters.length === 0) return;
+    const total = parsedBook.chapters.length;
+    if (appendedRange && appendedRange.start >= 1 && appendedRange.end <= total) {
+      const rangeLen = appendedRange.end - appendedRange.start + 1;
+      setDivideScope('range');
+      setDivideFromCh(appendedRange.start);
+      setDivideToCh(appendedRange.end);
+      setDivideTargetCount(Math.max(rangeLen, rangeLen * 5));
+      setDivideTitleStyle('sidestory');
+    } else {
+      setDivideScope('all');
+      setDivideFromCh(1);
+      setDivideToCh(total);
+      setDivideTargetCount(Math.max(total, Math.min(300, total * 3)));
+      setDivideTitleStyle('chapter');
+    }
+    setDivideMode('count');
+    setDivideTargetWords(1500);
+    setShowDivideModal(true);
+  };
+
+  const handleApplyDivideChapters = () => {
+    if (!parsedBook) return;
+    const total = parsedBook.chapters.length;
+    const rangeStart = divideScope === 'all' ? 1 : Math.max(1, Math.min(divideFromCh, total));
+    const rangeEnd = divideScope === 'all' ? total : Math.max(rangeStart, Math.min(divideToCh, total));
+    const targetVal = divideMode === 'count' ? divideTargetCount : divideTargetWords;
+
+    if (divideMode === 'count' && (!divideTargetCount || divideTargetCount < 1)) {
+      toast.error('Please enter a valid target chapter count (1 or more)');
+      return;
+    }
+    if (divideMode === 'words' && (!divideTargetWords || divideTargetWords < 200)) {
+      toast.error('Words per chapter must be at least 200');
+      return;
+    }
+
+    setPreSplitSnapshot({
+      chapters: parsedBook.chapters.map((c) => ({ ...c, content: [...c.content] })),
+      appendedRange: appendedRange ? { ...appendedRange } : null,
+    });
+
+    const divided = divideChaptersInRange(
+      parsedBook.chapters,
+      rangeStart,
+      rangeEnd,
+      divideMode,
+      targetVal,
+      divideTitleStyle
+    );
+
+    const resequenced = applyResequence(divided, freeChaptersLimit, false);
+    const freeCount = resequenced.filter((c) => c.tier === 'free').length;
+    const delta = resequenced.length - parsedBook.chapters.length;
+
+    if (appendedRange) {
+      setAppendedRange({
+        ...appendedRange,
+        end: Math.min(resequenced.length, Math.max(appendedRange.start, appendedRange.end + delta)),
+      });
+    }
+
+    setParsedBook({
+      ...parsedBook,
+      chapters: resequenced,
+      total_chapters: resequenced.length,
+      free_chapters: freeCount,
+      locked_chapters: resequenced.length - freeCount,
+    });
+    setPreviewIndex(null);
+    setShowDivideModal(false);
+    toast.success(`Divided Ch. ${rangeStart}–${rangeEnd}! Preview now has ${resequenced.length} chapters.`);
+  };
+
+  const handleUndoLastSplit = () => {
+    if (!parsedBook || !preSplitSnapshot) return;
+    const restored = applyResequence(preSplitSnapshot.chapters, freeChaptersLimit, false);
+    const freeCount = restored.filter((c) => c.tier === 'free').length;
+    setParsedBook({
+      ...parsedBook,
+      chapters: restored,
+      total_chapters: restored.length,
+      free_chapters: freeCount,
+      locked_chapters: restored.length - freeCount,
+    });
+    setAppendedRange(preSplitSnapshot.appendedRange);
+    setPreSplitSnapshot(null);
+    toast.success(`Undid split — restored ${restored.length} chapters.`);
+  };
+
   // 3. Confirm & Upload Parsed Novel to Site
   const handleConfirmUpload = async () => {
     if (!parsedBook || !parsedBook.title) {
@@ -334,6 +709,8 @@ export default function BulkImporter() {
       });
       setParsedBook(null);
       setFile(null);
+      setAppendedRange(null);
+      setPreSplitSnapshot(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (err: any) {
       console.error(err);
@@ -799,25 +1176,103 @@ export default function BulkImporter() {
                     </div>
                   </div>
 
-                  {/* Chapter List Preview Header + Add Chapter Button */}
+                  {/* Chapter List Preview Header + Append / Divide / Undo / Add Buttons */}
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <label style={{ ...labelStyle, marginBottom: 0 }}>Extracted Chapters ({parsedBook.chapters.length})</label>
-                    <button
-                      type="button"
-                      onClick={openAddPreviewChapterModal}
-                      style={{
-                        background: 'var(--accent-gradient)',
-                        color: '#ffffff',
-                        border: 'none',
-                        padding: '6px 14px',
-                        borderRadius: '8px',
-                        fontSize: '12px',
-                        fontWeight: '800',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      + Add Chapter
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label style={{ ...labelStyle, marginBottom: 0 }}>Extracted Chapters ({parsedBook.chapters.length})</label>
+                      {appendedRange && (
+                        <span
+                          className="text-[11px] font-bold px-2 py-0.5 rounded-md"
+                          style={{
+                            backgroundColor: 'rgba(59, 130, 246, 0.14)',
+                            color: '#3b82f6',
+                            border: '1px solid rgba(59, 130, 246, 0.3)',
+                          }}
+                        >
+                          Added &quot;{appendedRange.fileName}&quot; (Ch. {appendedRange.start}–{appendedRange.end})
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={appendFileInputRef}
+                        type="file"
+                        accept=".epub,.pdf"
+                        onChange={handleAppendFileChange}
+                        style={{ display: 'none' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={isAppending}
+                        onClick={() => appendFileInputRef.current?.click()}
+                        style={{
+                          background: 'rgba(16, 185, 129, 0.14)',
+                          color: '#10b981',
+                          border: '1px solid rgba(16, 185, 129, 0.35)',
+                          padding: '6px 12px',
+                          borderRadius: '8px',
+                          fontSize: '12px',
+                          fontWeight: '800',
+                          cursor: isAppending ? 'not-allowed' : 'pointer'
+                        }}
+                      >
+                        {isAppending ? '⏳ Appending...' : '+ Append EPUB / PDF'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={openDivideModal}
+                        style={{
+                          background: 'rgba(245, 158, 11, 0.14)',
+                          color: '#f59e0b',
+                          border: '1px solid rgba(245, 158, 11, 0.35)',
+                          padding: '6px 12px',
+                          borderRadius: '8px',
+                          fontSize: '12px',
+                          fontWeight: '800',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        ✂️ Divide Chapters
+                      </button>
+
+                      {preSplitSnapshot && (
+                        <button
+                          type="button"
+                          onClick={handleUndoLastSplit}
+                          style={{
+                            background: 'var(--bg-secondary)',
+                            color: 'var(--text-primary)',
+                            border: '1px solid var(--border)',
+                            padding: '6px 12px',
+                            borderRadius: '8px',
+                            fontSize: '12px',
+                            fontWeight: '700',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          ↩ Undo Split
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={openAddPreviewChapterModal}
+                        style={{
+                          background: 'var(--accent-gradient)',
+                          color: '#ffffff',
+                          border: 'none',
+                          padding: '6px 14px',
+                          borderRadius: '8px',
+                          fontSize: '12px',
+                          fontWeight: '800',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        + Add Chapter
+                      </button>
+                    </div>
                   </div>
                   <div style={{
                     maxHeight: '280px',
@@ -925,7 +1380,7 @@ export default function BulkImporter() {
               {/* Bottom Confirm Bar */}
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 pt-5 border-t" style={{ borderColor: 'var(--border)' }}>
                 <button
-                  onClick={() => { setParsedBook(null); setFile(null); }}
+                  onClick={() => { setParsedBook(null); setFile(null); setAppendedRange(null); setPreSplitSnapshot(null); }}
                   className="w-full sm:w-auto py-3 px-6 rounded-xl font-bold text-sm cursor-pointer transition-colors"
                   style={{
                     backgroundColor: 'var(--bg-secondary)',
@@ -1120,6 +1575,249 @@ export default function BulkImporter() {
                 style={{ background: 'var(--accent-gradient)' }}
               >
                 💾 Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SIMPLIFIED DIVIDE CHAPTERS MODAL */}
+      {parsedBook && showDivideModal && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-5">
+          <div
+            className="rounded-2xl sm:rounded-3xl max-w-lg w-full flex flex-col shadow-2xl border-2"
+            style={{
+              backgroundColor: 'var(--bg-card)',
+              borderColor: 'var(--border)',
+              color: 'var(--text-primary)'
+            }}
+          >
+            <div className="p-4 sm:p-5 border-b flex justify-between items-center" style={{ borderColor: 'var(--border)' }}>
+              <div>
+                <span className="text-[11px] font-extrabold uppercase tracking-wider block" style={{ color: '#f59e0b' }}>
+                  Smart Chapter Splitter
+                </span>
+                <h3 className="text-base sm:text-lg font-black m-0 mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                  Divide Compressed Chapters
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowDivideModal(false)}
+                className="border-0 rounded-full w-8 h-8 cursor-pointer font-bold flex items-center justify-center transition-colors"
+                style={{
+                  backgroundColor: 'var(--bg-secondary)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border)'
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-6 space-y-5 text-xs sm:text-sm">
+              {/* 1. Which chapters */}
+              <div>
+                <label style={labelStyle}>1. Which Chapters to Divide?</label>
+                <div className="flex flex-wrap gap-2 mb-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setDivideScope('all')}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      border: divideScope === 'all' ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                      background: divideScope === 'all' ? 'var(--accent)' : 'var(--bg-secondary)',
+                      color: divideScope === 'all' ? '#fff' : 'var(--text-primary)',
+                    }}
+                  >
+                    All Chapters (1–{parsedBook.chapters.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDivideScope('range');
+                      if (appendedRange) {
+                        setDivideFromCh(appendedRange.start);
+                        setDivideToCh(appendedRange.end);
+                      }
+                    }}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      border: divideScope === 'range' ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                      background: divideScope === 'range' ? 'var(--accent)' : 'var(--bg-secondary)',
+                      color: divideScope === 'range' ? '#fff' : 'var(--text-primary)',
+                    }}
+                  >
+                    {appendedRange
+                      ? `Only Added File (Ch. ${appendedRange.start}–${appendedRange.end})`
+                      : 'Specific Chapter Range'}
+                  </button>
+                </div>
+
+                {divideScope === 'range' && (
+                  <div
+                    className="flex items-center gap-2 p-3 rounded-xl border"
+                    style={{ backgroundColor: 'var(--bg-secondary)', borderColor: 'var(--border)' }}
+                  >
+                    <span className="font-semibold">From Ch.</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={parsedBook.chapters.length}
+                      value={divideFromCh}
+                      onChange={(e) => setDivideFromCh(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                      style={{ ...inputStyle, width: '78px', textAlign: 'center', fontWeight: '800', padding: '6px' }}
+                    />
+                    <span className="font-semibold">to Ch.</span>
+                    <input
+                      type="number"
+                      min={divideFromCh}
+                      max={parsedBook.chapters.length}
+                      value={divideToCh}
+                      onChange={(e) => setDivideToCh(Math.max(divideFromCh, parseInt(e.target.value, 10) || divideFromCh))}
+                      style={{ ...inputStyle, width: '78px', textAlign: 'center', fontWeight: '800', padding: '6px' }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* 2. How to divide */}
+              <div>
+                <label style={labelStyle}>2. How to Divide?</label>
+                <div className="grid grid-cols-2 gap-2 mb-3">
+                  <button
+                    type="button"
+                    onClick={() => setDivideMode('count')}
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      border: divideMode === 'count' ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                      background: divideMode === 'count' ? 'var(--accent)' : 'var(--bg-secondary)',
+                      color: divideMode === 'count' ? '#fff' : 'var(--text-primary)',
+                    }}
+                  >
+                    Into Exact Chapters
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDivideMode('words')}
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      border: divideMode === 'words' ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                      background: divideMode === 'words' ? 'var(--accent)' : 'var(--bg-secondary)',
+                      color: divideMode === 'words' ? '#fff' : 'var(--text-primary)',
+                    }}
+                  >
+                    By Words / Chapter
+                  </button>
+                </div>
+
+                {divideMode === 'count' ? (
+                  <div className="flex items-center gap-3">
+                    <span className="font-semibold">Divide selected into</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={2000}
+                      value={divideTargetCount}
+                      onChange={(e) => setDivideTargetCount(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                      style={{ ...inputStyle, width: '100px', textAlign: 'center', fontWeight: '800' }}
+                    />
+                    <span className="font-semibold">chapters</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-3">
+                    <span className="font-semibold">Split every ~</span>
+                    <input
+                      type="number"
+                      min={200}
+                      step={100}
+                      max={20000}
+                      value={divideTargetWords}
+                      onChange={(e) => setDivideTargetWords(Math.max(200, parseInt(e.target.value, 10) || 1500))}
+                      style={{ ...inputStyle, width: '100px', textAlign: 'center', fontWeight: '800' }}
+                    />
+                    <span className="font-semibold">words</span>
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Title style */}
+              <div>
+                <label style={labelStyle}>3. Title Format for Divided Chapters</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDivideTitleStyle('chapter')}
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      border: divideTitleStyle === 'chapter' ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                      background: divideTitleStyle === 'chapter' ? 'var(--accent)' : 'var(--bg-secondary)',
+                      color: divideTitleStyle === 'chapter' ? '#fff' : 'var(--text-primary)',
+                    }}
+                  >
+                    Chapter 1, 2, 3...
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDivideTitleStyle('sidestory')}
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      border: divideTitleStyle === 'sidestory' ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                      background: divideTitleStyle === 'sidestory' ? 'var(--accent)' : 'var(--bg-secondary)',
+                      color: divideTitleStyle === 'sidestory' ? '#fff' : 'var(--text-primary)',
+                    }}
+                  >
+                    Side Story 1, 2...
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-[11px] m-0" style={{ color: 'var(--text-muted)' }}>
+                Splits cleanly between paragraphs so sentences stay intact. You can click <strong>Undo Split</strong> right after if you want to try a different count.
+              </p>
+            </div>
+
+            <div className="p-3 sm:p-4 border-t flex justify-end gap-2.5" style={{ borderColor: 'var(--border)' }}>
+              <button
+                onClick={() => setShowDivideModal(false)}
+                className="py-2 px-5 rounded-lg font-bold text-xs cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: 'var(--bg-secondary)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border)'
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleApplyDivideChapters}
+                className="text-white border-0 py-2 px-5 rounded-lg font-bold text-xs cursor-pointer transition-colors"
+                style={{ background: 'var(--accent-gradient)' }}
+              >
+                ✂️ Apply Split
               </button>
             </div>
           </div>

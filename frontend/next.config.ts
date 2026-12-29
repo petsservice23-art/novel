@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Store ISR & fetch caches on container disk rather than RAM to prevent Railway memory bloat
+  cacheMaxMemorySize: 0,
   async redirects() {
     return [
       {

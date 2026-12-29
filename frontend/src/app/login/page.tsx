@@ -382,7 +382,8 @@ export default function LoginPage() {
               </label>
 
               <Link
-                href="/support"
+                href="/forgot-password"
+                prefetch={false}
                 style={{ color: '#a78bfa', textDecoration: 'none', fontWeight: '500' }}
               >
                 Forgot password?

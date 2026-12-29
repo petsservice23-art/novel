@@ -1,6 +1,6 @@
 const AdmZip = require('adm-zip');
 const cheerio = require('cheerio');
-const pdfParse = require('pdf-parse');
+const { PDFParse } = require('pdf-parse');
 const path = require('path');
 const { cleanChapterContent } = require('./textCleaner');
 
@@ -238,17 +238,37 @@ async function parseEpub(buffer) {
  * Parse a PDF buffer
  */
 async function parsePdf(buffer) {
-  const pdfData = await pdfParse(buffer);
-  const text = pdfData.text || '';
-  const info = pdfData.info || {};
+  const parser = new PDFParse({ data: new Uint8Array(buffer) });
+  let text = '';
+  let info = {};
+  let creationDate = null;
+
+  try {
+    const infoRes = await parser.getInfo().catch(() => null);
+    const textRes = await parser.getText({ pageJoiner: '' });
+    info = (infoRes && infoRes.info) ? infoRes.info : {};
+    if (infoRes && typeof infoRes.getDateNode === 'function') {
+      try {
+        creationDate = infoRes.getDateNode()?.CreationDate || null;
+      } catch {}
+    }
+    text = (textRes && textRes.text) ? textRes.text : '';
+    if (!text && textRes && Array.isArray(textRes.pages)) {
+      text = textRes.pages.map(p => p.text || '').join('\n\n');
+    }
+  } finally {
+    await parser.destroy().catch(() => {});
+  }
 
   // Extract metadata
-  let title = info.Title ? info.Title.trim() : '';
-  let author = info.Author ? info.Author.trim() : 'Unknown Author';
+  let title = info.Title ? String(info.Title).trim() : '';
+  let author = info.Author ? String(info.Author).trim() : 'Unknown Author';
   let published_year = new Date().getFullYear().toString();
 
-  if (info.CreationDate) {
-    const match = info.CreationDate.match(/\b(19\d{2}|20\d{2})\b/);
+  if (creationDate instanceof Date && !isNaN(creationDate.getFullYear())) {
+    published_year = String(creationDate.getFullYear());
+  } else if (info.CreationDate) {
+    const match = String(info.CreationDate).match(/\b(19\d{2}|20\d{2})\b/);
     if (match) published_year = match[1];
   }
 
@@ -261,7 +281,7 @@ async function parsePdf(buffer) {
   }
 
   // Chapter delimiter pattern
-  const chapterHeaderRegex = /^(?:Chapter|CHAPTER|Episode|EPISODE)\s*([IVXLCDM\d]+|[0-9]+)(?:[:.-]\s*(.*))?$/i;
+  const chapterHeaderRegex = /^(?:(?:Chapter|Ch\.?|CHAPTER|Episode|EPISODE|Part|PART|Volume|Vol\.?|Side Story)\s*(?:[IVXLCDM]+|\d+)(?:[\s:.\-—–]+.*)?|(?:Prologue|Epilogue|Interlude|Side Story)(?:[\s:.\-—–]+.*)?)$/i;
 
   let rawChapters = [];
   let currentChapter = null;
@@ -294,10 +314,10 @@ async function parsePdf(buffer) {
     rawChapters.push(currentChapter);
   }
 
-  // If no chapters matched by regex, split roughly by page marks or large blocks
+  // If no chapters matched by regex, split cleanly into readable paragraph chunks
   if (rawChapters.length === 0) {
-    // Treat whole text as chunks
-    const paragraphs = cleanParagraphs(text);
+    const doubleNewlineParas = cleanParagraphs(text);
+    const paragraphs = doubleNewlineParas.length > 3 ? doubleNewlineParas : lines;
     const chunkSize = 25; // 25 paragraphs per chapter
     for (let i = 0; i < paragraphs.length; i += chunkSize) {
       const slice = paragraphs.slice(i, i + chunkSize);
@@ -316,22 +336,38 @@ async function parsePdf(buffer) {
   }
 
   // Apply 50 free, rest coin locking
-  const chapters = rawChapters.map((ch, idx) => {
-    const chapterNum = idx + 1;
-    const isFree = chapterNum <= 50;
-    const cleanedParagraphs = cleanChapterContent(ch.paragraphs).content;
-    const wordCount = cleanedParagraphs.reduce((sum, p) => sum + p.split(/\s+/).length, 0);
+  const chapters = rawChapters
+    .map((ch, idx) => {
+      const chapterNum = idx + 1;
+      const isFree = chapterNum <= 50;
+      const cleanedParagraphs = cleanChapterContent(ch.paragraphs).content;
+      const wordCount = cleanedParagraphs.reduce(
+        (sum, p) => sum + p.split(/\s+/).filter(Boolean).length,
+        0
+      );
 
-    return {
-      chapter_number: chapterNum,
-      title: ch.title || `Chapter ${chapterNum}`,
-      content: cleanedParagraphs,
-      wordCount,
-      tier: isFree ? 'free' : 'coin',
-      is_locked: !isFree,
-      price: isFree ? 0 : 10
-    };
-  });
+      return {
+        chapter_number: chapterNum,
+        title: ch.title || `Chapter ${chapterNum}`,
+        content: cleanedParagraphs,
+        wordCount,
+        tier: isFree ? 'free' : 'coin',
+        is_locked: !isFree,
+        price: isFree ? 0 : 10
+      };
+    })
+    .filter(ch => ch.content.length > 0)
+    .map((ch, idx) => {
+      const chapterNum = idx + 1;
+      const isFree = chapterNum <= 50;
+      return {
+        ...ch,
+        chapter_number: chapterNum,
+        tier: isFree ? 'free' : 'coin',
+        is_locked: !isFree,
+        price: isFree ? 0 : 10
+      };
+    });
 
   return {
     format: 'pdf',

@@ -53,16 +53,39 @@ export default function ChapterReaderClient({
 
   // Audio Reader (TTS) State
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [selectedVoice, setSelectedVoice] = useState<number>(0);
+  const [voiceGender, setVoiceGender] = useState<'default' | 'female' | 'male'>('default');
+  const [selectedVoice, setSelectedVoice] = useState<number>(-1);
   const [speechRate, setSpeechRate] = useState(1);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [ttsProgress, setTtsProgress] = useState<{ current: number; total: number }>({ current: 0, total: 0 });
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const chunksRef = useRef<string[]>([]);
+  const chunkIndexRef = useRef<number>(0);
+  const isReadingActiveRef = useRef<boolean>(false);
+  const voiceGenderRef = useRef<'default' | 'female' | 'male'>('default');
+  const selectedVoiceRef = useRef<number>(-1);
+  const speechRateRef = useRef<number>(1);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+
+  useEffect(() => { voiceGenderRef.current = voiceGender; }, [voiceGender]);
+  useEffect(() => { selectedVoiceRef.current = selectedVoice; }, [selectedVoice]);
+  useEffect(() => { speechRateRef.current = speechRate; }, [speechRate]);
+  useEffect(() => { voicesRef.current = voices; }, [voices]);
 
   // Sync if navigating across chapters cleanly
   useEffect(() => {
     setChapter(initialChapter);
     setIsLocked(initialIsLocked);
+    isReadingActiveRef.current = false;
+    chunksRef.current = [];
+    chunkIndexRef.current = 0;
+    setIsPlaying(false);
+    setIsPaused(false);
+    setTtsProgress({ current: 0, total: 0 });
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
   }, [initialChapter, initialIsLocked]);
 
   // If SSR rendered locked (because Railway's jwt cookie isn't sent to Vercel SSR),
@@ -128,12 +151,14 @@ export default function ChapterReaderClient({
       const availableVoices = window.speechSynthesis.getVoices();
       if (availableVoices.length > 0) {
         setVoices(availableVoices);
+        voicesRef.current = availableVoices;
       }
     };
     loadVoices();
     window.speechSynthesis.onvoiceschanged = loadVoices;
 
     return () => {
+      isReadingActiveRef.current = false;
       window.speechSynthesis.cancel();
     };
   }, []);
@@ -145,57 +170,192 @@ export default function ChapterReaderClient({
     return tmp.textContent || tmp.innerText || '';
   };
 
+  const splitTextIntoSpeechChunks = (raw: string): string[] => {
+    const clean = raw.replace(/\s+/g, ' ').trim();
+    if (!clean) return [];
+
+    // Split on sentence boundaries first so speech pauses naturally and avoids Chrome's 15s cutoff
+    const sentences = clean.match(/[^.!?]+(?:[.!?]+|$)/g) || [clean];
+    const chunks: string[] = [];
+    let current = '';
+
+    for (const s of sentences) {
+      const sentence = s.trim();
+      if (!sentence) continue;
+
+      if (sentence.length > 220) {
+        if (current) {
+          chunks.push(current.trim());
+          current = '';
+        }
+        const words = sentence.split(/\s+/);
+        let sub = '';
+        for (const w of words) {
+          if ((sub + ' ' + w).trim().length > 200) {
+            if (sub) chunks.push(sub.trim());
+            sub = w;
+          } else {
+            sub = (sub ? sub + ' ' : '') + w;
+          }
+        }
+        if (sub) chunks.push(sub.trim());
+      } else if ((current + ' ' + sentence).trim().length > 220) {
+        if (current) chunks.push(current.trim());
+        current = sentence;
+      } else {
+        current = (current ? current + ' ' : '') + sentence;
+      }
+    }
+    if (current.trim()) chunks.push(current.trim());
+    return chunks;
+  };
+
+  const resolveVoiceAndPitch = (
+    gender: 'default' | 'female' | 'male',
+    manualIndex: number,
+    availableVoices: SpeechSynthesisVoice[]
+  ): { voice: SpeechSynthesisVoice | null; pitch: number } => {
+    if (manualIndex >= 0 && availableVoices[manualIndex]) {
+      return { voice: availableVoices[manualIndex], pitch: 1.0 };
+    }
+
+    const englishVoices = availableVoices.filter((v) => /^en([-_]|$)/i.test(v.lang));
+    const pool = englishVoices.length > 0 ? englishVoices : availableVoices;
+
+    if (gender === 'female') {
+      const femaleRegex = /female|woman|zira|aria|jenny|hazel|susan|libby|sonia|emma|ava|michelle|samantha|victoria|karen|moira|tessa|serena|fiona|kate|natasha|google us english|google uk english female/i;
+      const match = pool.find((v) => femaleRegex.test(v.name));
+      return {
+        voice: match || pool.find((v) => v.default) || pool[0] || null,
+        pitch: match ? 1.04 : 1.18
+      };
+    }
+
+    if (gender === 'male') {
+      const maleRegex = /(\bmale\b|\bman\b|david|mark|george|daniel|ryan|guy|andrew|christopher|eric|roger|steffan|tony|liam|alex|fred|arthur|oliver|james|thomas|richard|google uk english male)/i;
+      const match = pool.find((v) => maleRegex.test(v.name) && !/female|woman/i.test(v.name));
+      return {
+        voice: match || pool.find((v) => v.default) || pool[0] || null,
+        pitch: match ? 0.98 : 0.82
+      };
+    }
+
+    return {
+      voice: pool.find((v) => v.default) || pool[0] || null,
+      pitch: 1.0
+    };
+  };
+
+  const speakChunkAt = (index: number) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const chunks = chunksRef.current;
+    if (!isReadingActiveRef.current || index >= chunks.length) {
+      isReadingActiveRef.current = false;
+      setIsPlaying(false);
+      setIsPaused(false);
+      setTtsProgress({ current: 0, total: chunks.length });
+      return;
+    }
+
+    chunkIndexRef.current = index;
+    setTtsProgress({ current: index + 1, total: chunks.length });
+
+    const utterance = new SpeechSynthesisUtterance(chunks[index]);
+    const { voice, pitch } = resolveVoiceAndPitch(
+      voiceGenderRef.current,
+      selectedVoiceRef.current,
+      voicesRef.current
+    );
+    if (voice) utterance.voice = voice;
+    utterance.rate = speechRateRef.current;
+    utterance.pitch = pitch;
+
+    utterance.onend = () => {
+      if (!isReadingActiveRef.current) return;
+      if (index + 1 < chunksRef.current.length) {
+        speakChunkAt(index + 1);
+      } else {
+        isReadingActiveRef.current = false;
+        chunkIndexRef.current = 0;
+        setIsPlaying(false);
+        setIsPaused(false);
+        setTtsProgress({ current: 0, total: 0 });
+      }
+    };
+
+    utterance.onerror = (ev) => {
+      if (ev.error === 'interrupted' || ev.error === 'canceled') return;
+      isReadingActiveRef.current = false;
+      setIsPlaying(false);
+      setIsPaused(false);
+    };
+
+    utteranceRef.current = utterance;
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const restartCurrentChunkIfPlaying = () => {
+    if (!isPlaying || isPaused || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    isReadingActiveRef.current = false;
+    window.speechSynthesis.cancel();
+    setTimeout(() => {
+      isReadingActiveRef.current = true;
+      speakChunkAt(chunkIndexRef.current);
+    }, 60);
+  };
+
   const handlePlayPause = () => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       toast.error('Text-to-speech is not supported on this browser.');
       return;
     }
 
-    if (isPlaying) {
-      if (isPaused) {
-        window.speechSynthesis.resume();
-        setIsPaused(false);
-      } else {
-        window.speechSynthesis.pause();
-        setIsPaused(true);
-      }
-    } else {
-      const domArticleText = typeof document !== 'undefined'
-        ? (document.querySelector('article.chapter-content-body')?.textContent || '')
-        : '';
-      const textToRead = Array.isArray(chapter.content)
-        ? chapter.content.join('. ')
-        : (stripHtml(typeof chapter.content === 'string' ? chapter.content : '') || domArticleText);
-
-      if (!textToRead.trim()) {
-        toast.error('No chapter text available to read.');
-        return;
-      }
-
-      const utterance = new SpeechSynthesisUtterance(textToRead);
-      if (voices.length > 0 && voices[selectedVoice]) {
-        utterance.voice = voices[selectedVoice];
-      }
-      utterance.rate = speechRate;
-
-      utterance.onend = () => {
-        setIsPlaying(false);
-        setIsPaused(false);
-      };
-
-      utteranceRef.current = utterance;
-      window.speechSynthesis.speak(utterance);
-      setIsPlaying(true);
-      setIsPaused(false);
+    if (isPlaying && !isPaused) {
+      // Pause reliably by stopping current utterance and remembering chunk index
+      isReadingActiveRef.current = false;
+      window.speechSynthesis.cancel();
+      setIsPaused(true);
+      return;
     }
+
+    if (isPlaying && isPaused) {
+      isReadingActiveRef.current = true;
+      setIsPaused(false);
+      speakChunkAt(chunkIndexRef.current);
+      return;
+    }
+
+    const domArticleText = typeof document !== 'undefined'
+      ? (document.querySelector('article.chapter-content-body')?.textContent || '')
+      : '';
+    const textToRead = Array.isArray(chapter.content)
+      ? chapter.content.join('. ')
+      : (stripHtml(typeof chapter.content === 'string' ? chapter.content : '') || domArticleText);
+
+    const chunks = splitTextIntoSpeechChunks(textToRead);
+    if (chunks.length === 0) {
+      toast.error('No chapter text available to read.');
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    chunksRef.current = chunks;
+    chunkIndexRef.current = 0;
+    isReadingActiveRef.current = true;
+    setIsPlaying(true);
+    setIsPaused(false);
+    setTimeout(() => speakChunkAt(0), 40);
   };
 
   const handleStop = () => {
+    isReadingActiveRef.current = false;
+    chunkIndexRef.current = 0;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
     setIsPlaying(false);
     setIsPaused(false);
+    setTtsProgress({ current: 0, total: 0 });
   };
 
   const handleUnlock = async () => {
@@ -340,26 +500,78 @@ export default function ChapterReaderClient({
             </div>
 
             <div style={{ borderTop: '1px solid var(--border)', paddingTop: '14px' }}>
-              <p style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', marginBottom: '10px', letterSpacing: '0.05em' }}>AUDIO READER (TTS)</p>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                <p style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', letterSpacing: '0.05em', margin: 0 }}>AUDIO READER (TTS)</p>
+                {ttsProgress.total > 0 && (
+                  <span style={{ fontSize: '10px', fontWeight: '700', color: 'var(--accent)' }}>
+                    {ttsProgress.current}/{ttsProgress.total}
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: '6px', marginBottom: '10px' }}>
+                {(['default', 'female', 'male'] as const).map((mode) => {
+                  const active = selectedVoice === -1 && voiceGender === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => {
+                        setVoiceGender(mode);
+                        setSelectedVoice(-1);
+                        voiceGenderRef.current = mode;
+                        selectedVoiceRef.current = -1;
+                        restartCurrentChunkIfPlaying();
+                      }}
+                      style={{
+                        flex: 1,
+                        padding: '6px 8px',
+                        borderRadius: '8px',
+                        fontSize: '11px',
+                        fontWeight: '700',
+                        textTransform: 'capitalize',
+                        cursor: 'pointer',
+                        border: active ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                        background: active ? 'var(--accent)' : 'var(--bg-secondary)',
+                        color: active ? '#fff' : 'var(--text-primary)'
+                      }}
+                    >
+                      {mode}
+                    </button>
+                  );
+                })}
+              </div>
 
               <select
                 value={selectedVoice}
-                onChange={(e) => setSelectedVoice(Number(e.target.value))}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setSelectedVoice(val);
+                  selectedVoiceRef.current = val;
+                  restartCurrentChunkIfPlaying();
+                }}
                 style={{ width: '100%', padding: '8px 10px', background: 'var(--bg-secondary)', border: '1px solid var(--border)', color: 'var(--text-primary)', borderRadius: '8px', marginBottom: '10px', outline: 'none', fontSize: '12px' }}
               >
+                <option value={-1} style={{ background: 'var(--bg-card)', color: 'var(--text-primary)' }}>
+                  Auto ({voiceGender.charAt(0).toUpperCase() + voiceGender.slice(1)} Voice)
+                </option>
                 {voices.map((v, i) => (
                   <option key={i} value={i} style={{ background: 'var(--bg-card)', color: 'var(--text-primary)' }}>
                     {v.name} ({v.lang})
                   </option>
                 ))}
-                {voices.length === 0 && <option>Default voice</option>}
               </select>
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
                 <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Speed</span>
                 <input
                   type="range" min="0.5" max="2" step="0.1" value={speechRate}
-                  onChange={(e) => setSpeechRate(Number(e.target.value))}
+                  onChange={(e) => {
+                    const nextRate = Number(e.target.value);
+                    setSpeechRate(nextRate);
+                    speechRateRef.current = nextRate;
+                    restartCurrentChunkIfPlaying();
+                  }}
                   style={{ flex: 1, margin: '0 10px', accentColor: 'var(--accent)' }}
                 />
                 <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontWeight: '600' }}>{speechRate}x</span>
