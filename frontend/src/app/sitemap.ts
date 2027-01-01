@@ -78,7 +78,7 @@ export default async function sitemap(props: {
     ];
 
     try {
-      const res = await fetch(`${API_BASE_URL}/novels`, { next: { revalidate: 3600 } });
+      const res = await fetch(`${API_BASE_URL}/novels?slim=1`, { next: { revalidate: 3600 } });
       if (res.ok) {
         const data = await res.json();
         const rawNovels = Array.isArray(data) ? data : (data.novels || []);
@@ -101,7 +101,7 @@ export default async function sitemap(props: {
 
   // Sitemap 1: Key chapter entry points
   try {
-    const res = await fetch(`${API_BASE_URL}/novels`, { next: { revalidate: 3600 } });
+    const res = await fetch(`${API_BASE_URL}/novels?slim=1`, { next: { revalidate: 3600 } });
     if (res.ok) {
       const data = await res.json();
       const rawNovels = Array.isArray(data) ? data : (data.novels || []);

@@ -1,7 +1,7 @@
 import { Metadata } from 'next';
 import { permanentRedirect, notFound } from 'next/navigation';
 import Link from 'next/link';
-import { fetchNovelById, fetchNovelChapters, fetchAllNovels } from '@/utils/ssrApi';
+import { fetchNovelById, fetchNovelChapters, fetchRelatedNovels } from '@/utils/ssrApi';
 import NovelInteractiveClient from '@/components/NovelInteractiveClient';
 import SynopsisToggle from '@/components/SynopsisToggle';
 
@@ -69,10 +69,9 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function NovelDetailPage({ params }: PageProps) {
   const { id } = await params;
-  const [novel, chapters, allNovels] = await Promise.all([
+  const [novel, chapters] = await Promise.all([
     fetchNovelById(id, 3600),
     fetchNovelChapters(id, 3600),
-    fetchAllNovels(3600)
   ]);
 
   if (!novel) {
@@ -83,6 +82,8 @@ export default async function NovelDetailPage({ params }: PageProps) {
   if (novel.slug && id !== novel.slug) {
     permanentRedirect(`/novel/${novel.slug}`);
   }
+
+  const relatedNovels = await fetchRelatedNovels(novel.genres, novel._id, 3600);
 
   const canonicalSlug = novel.slug || id;
   const isCompleted = (novel.publishing_status || 'completed').toLowerCase() === 'completed';
@@ -115,12 +116,6 @@ export default async function NovelDetailPage({ params }: PageProps) {
     title: novel.title,
     total_chapters: totalChaptersCount
   };
-
-  // Find 6 similar/recommended novels from the same genres
-  const relatedNovels = allNovels
-    .filter(n => (n.slug || n._id) !== canonicalSlug && n._id !== novel._id)
-    .filter(n => n.genres?.some(g => novel.genres?.includes(g)))
-    .slice(0, 6);
 
   const breadcrumbJsonLd = {
     "@context": "https://schema.org",

@@ -6,7 +6,40 @@ const Novel = require('../models/Novel');
 // @access  Public
 const getNovels = async (req, res) => {
   try {
-    const novels = await Novel.find({ is_hidden: { $ne: true }, status: { $ne: 'hidden' } }).populate('author_id', 'username').sort({ createdAt: -1 });
+    const query = { is_hidden: { $ne: true }, status: { $ne: 'hidden' } };
+
+    if (typeof req.query.genres === 'string' && req.query.genres.trim()) {
+      const genreList = req.query.genres
+        .split(',')
+        .map((g) => g.trim())
+        .filter(Boolean);
+      if (genreList.length > 0) {
+        query.genres = { $in: genreList };
+      }
+    }
+
+    if (typeof req.query.exclude === 'string' && mongoose.Types.ObjectId.isValid(req.query.exclude)) {
+      query._id = { $ne: req.query.exclude };
+    }
+
+    let mongoQuery = Novel.find(query).sort({ createdAt: -1 });
+
+    if (req.query.slim === '1') {
+      mongoQuery = mongoQuery.select(
+        'title slug author cover_image status is_hidden publishing_status genres total_chapters rating ratings_count views createdAt updatedAt'
+      );
+    } else {
+      mongoQuery = mongoQuery.populate('author_id', 'username');
+    }
+
+    if (req.query.limit) {
+      const parsedLimit = parseInt(String(req.query.limit), 10);
+      if (!Number.isNaN(parsedLimit) && parsedLimit > 0) {
+        mongoQuery = mongoQuery.limit(Math.min(parsedLimit, 1000));
+      }
+    }
+
+    const novels = await mongoQuery.lean();
     res.json(novels);
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch novels' });

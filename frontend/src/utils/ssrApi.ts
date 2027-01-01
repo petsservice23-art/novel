@@ -24,7 +24,7 @@ async function fetchWithFallback(path: string, revalidateSeconds: number): Promi
   }
 
   for (const base of candidates) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const res = await fetch(`${base}${path}`, {
           next: { revalidate: revalidateSeconds },
@@ -33,10 +33,10 @@ async function fetchWithFallback(path: string, revalidateSeconds: number): Promi
           return res;
         }
       } catch {
-        // Retry once or fall back to public Railway endpoint (e.g., during Railway build when .railway.internal is unavailable)
+        // Retry or fall back to public Railway endpoint during concurrent backend rebuilds
       }
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 800));
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
       }
     }
   }
@@ -81,7 +81,7 @@ export interface ChapterItem {
 
 export const fetchAllNovels = cache(async (revalidateSeconds: number = 3600): Promise<NovelItem[]> => {
   try {
-    const res = await fetchWithFallback('/novels', revalidateSeconds);
+    const res = await fetchWithFallback('/novels?slim=1', revalidateSeconds);
     if (!res || !res.ok) return [];
     const data = await res.json();
     const list: NovelItem[] = Array.isArray(data) ? data : (data.novels || []);
@@ -89,6 +89,31 @@ export const fetchAllNovels = cache(async (revalidateSeconds: number = 3600): Pr
     return list.filter(n => !n.is_hidden && n.status !== 'hidden');
   } catch (err) {
     console.error('SSR fetchAllNovels error:', err);
+    return [];
+  }
+});
+
+export const fetchRelatedNovels = cache(async (
+  genres: string[] | undefined,
+  excludeId: string,
+  revalidateSeconds: number = 3600
+): Promise<NovelItem[]> => {
+  try {
+    const cleanGenres = (genres || []).map((g) => g.trim()).filter(Boolean).slice(0, 4);
+    const params = new URLSearchParams({ slim: '1', limit: '6' });
+    if (cleanGenres.length > 0) params.set('genres', cleanGenres.join(','));
+    if (excludeId) params.set('exclude', excludeId);
+
+    const res = await fetchWithFallback(`/novels?${params.toString()}`, revalidateSeconds);
+    if (!res || !res.ok) return [];
+    const data = await res.json();
+    const list: NovelItem[] = Array.isArray(data) ? data : (data.novels || []);
+    return list
+      .filter((n) => !n.is_hidden && n.status !== 'hidden' && n._id !== excludeId)
+      .filter((n) => cleanGenres.length === 0 || n.genres?.some((g) => cleanGenres.includes(g)))
+      .slice(0, 6);
+  } catch (err) {
+    console.error('SSR fetchRelatedNovels error:', err);
     return [];
   }
 });
